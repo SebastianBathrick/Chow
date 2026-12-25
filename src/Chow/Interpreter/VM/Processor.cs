@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Chow.Bytecode;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -15,27 +14,21 @@ namespace Chow.Interpreter.VM
         const string NoInitializerArityErrorFormat = "{0}() takes no arguments but {1} were given";
 
         readonly CallStack _callStack;
-        readonly Stack<SourceValue> _valStack;
+        readonly ValueStack _valStack;
         SourceValue _exprStmntVal = SourceValue.None;
 
         // BytecodeChunk is null when the client is exclusively calling a closure
         public Processor(Scope globalScope = null, BytecodeChunk bytecodeChunk = null)
         {
-            _callStack = new CallStack(bytecodeChunk ?? new BytecodeChunk(), globalScope);
-            _valStack = new Stack<SourceValue>();
+            _callStack = new CallStack(bytecodeChunk ?? BytecodeChunk.Empty, globalScope);
+            _valStack = new ValueStack();
         }
 
         public SourceValue Execute()
         {
             try
             {
-                while (_callStack.IsInstructionToExecute)
-                {
-                    if (ExecuteInstruction())
-                    {
-                        _callStack.MoveToNextInstruction();
-                    }
-                }
+                ExecuteInstructions();
             }
             // Errors raised away from the VM (evaluators, built-ins, source objects) don't know which
             // line they came from. The instruction that raised them is still current, and since Chow
@@ -49,186 +42,203 @@ namespace Chow.Interpreter.VM
             return _exprStmntVal;
         }
 
-        bool ExecuteInstruction()
+        // The loop and the opcode switch share one method on purpose. The switch needs a frame of
+        // SourceValue temporaries that is zeroed whenever its method is entered, which is a cost per
+        // run here and was a cost per instruction while the switch had a method to itself.
+        void ExecuteInstructions()
         {
-            // Read the instruction once; the property chain (CallStack -> frame -> bytecodeChunk indexer)
-            // is hot enough that re-deriving it per Operand access shows up in dispatch cost.
-            var instr = _callStack.CurrentInstr;
-
-            switch (instr.Code)
+            while (_callStack.IsInstructionToExecute)
             {
-                case OperationCode.Pop:
-                    _valStack.Pop();
-                    break;
-                case OperationCode.PushConstantValue:
-                    _valStack.Push(_callStack.CurrentBytecodeChunk.ReadConstant(instr.Operand));
-                    break;
+                // Read the instruction once; the property chain (CallStack -> frame -> instruction array)
+                // is hot enough that re-deriving it per Operand access shows up in dispatch cost.
+                var instr = _callStack.CurrentInstr;
+                var advance = GoToNextInstruction;
 
-                // -- Binary Operations------------------------------------------------------------
-                case OperationCode.BinaryAdd:
-                    _valStack.Push(SourceValue.Add(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinarySubtract:
-                    _valStack.Push(SourceValue.Subtract(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryMultiply:
-                    _valStack.Push(SourceValue.Multiply(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryDivide:
-                    _valStack.Push(SourceValue.Divide(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryModulus:
-                    _valStack.Push(SourceValue.Mod(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryPow:
-                    _valStack.Push(SourceValue.Pow(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryFloor:
-                    _valStack.Push(SourceValue.Floor(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryEqual:
-                    _valStack.Push(SourceValue.IsEqual(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryNotEqual:
-                    _valStack.Push(SourceValue.IsNotEqual(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryLess:
-                    _valStack.Push(SourceValue.IsLess(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryGreater:
-                    _valStack.Push(SourceValue.IsGreater(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryLessEqual:
-                    _valStack.Push(SourceValue.IsLessOrEqual(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryGreaterEqual:
-                    _valStack.Push(SourceValue.IsGreaterOrEqual(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryOr:
-                case OperationCode.BinaryAnd:
-                case OperationCode.BinaryXor:
-                    ExecuteBitwise(instr.Code);
-                    break;
-                case OperationCode.BinaryIn:
-                    // TODO: Add 'in' to the LogicEvaluator
-                    EvaluateIn(negate: false);
-                    break;
-                case OperationCode.BinaryNotIn:
-                    // TODO: Add 'not in' to the LogicEvaluator
-                    EvaluateIn(negate: true);
-                    break;
-                case OperationCode.BinaryIs:
-                    _valStack.Push(SourceValue.IsIdentical(_valStack.Pop(), _valStack.Pop()));
-                    break;
-                case OperationCode.BinaryIsNot:
-                    _valStack.Push(SourceValue.IsNotIdentical(_valStack.Pop(), _valStack.Pop()));
-                    break;
+                switch (instr.Code)
+                {
+                    case OperationCode.Pop:
+                        _valStack.Pop();
+                        break;
+                    case OperationCode.PushConstantValue:
+                        _valStack.Push(_callStack.CurrentBytecodeChunk.ReadConstant(instr.Operand));
+                        break;
 
-                // -- Unary Operations-------------------------------------------------------------
-                case OperationCode.UnaryNot:
-                    _valStack.Push(SourceValue.Not(_valStack.Pop()));
-                    break;
-                case OperationCode.UnaryNegate:
-                    _valStack.Push(SourceValue.Negate(_valStack.Pop()));
-                    break;
+                    // -- Binary Operations------------------------------------------------------------
+                    case OperationCode.BinaryAdd:
+                        _valStack.Push(SourceValue.Add(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinarySubtract:
+                        _valStack.Push(SourceValue.Subtract(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryMultiply:
+                        _valStack.Push(SourceValue.Multiply(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryDivide:
+                        _valStack.Push(SourceValue.Divide(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryModulus:
+                        _valStack.Push(SourceValue.Mod(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryPow:
+                        _valStack.Push(SourceValue.Pow(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryFloor:
+                        _valStack.Push(SourceValue.Floor(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryEqual:
+                        _valStack.Push(SourceValue.IsEqual(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryNotEqual:
+                        _valStack.Push(SourceValue.IsNotEqual(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryLess:
+                        _valStack.Push(SourceValue.IsLess(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryGreater:
+                        _valStack.Push(SourceValue.IsGreater(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryLessEqual:
+                        _valStack.Push(SourceValue.IsLessOrEqual(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryGreaterEqual:
+                        _valStack.Push(SourceValue.IsGreaterOrEqual(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryOr:
+                    case OperationCode.BinaryAnd:
+                    case OperationCode.BinaryXor:
+                        ExecuteBitwise(instr.Code);
+                        break;
+                    case OperationCode.BinaryIn:
+                        // TODO: Add 'in' to the LogicEvaluator
+                        EvaluateIn(negate: false);
+                        break;
+                    case OperationCode.BinaryNotIn:
+                        // TODO: Add 'not in' to the LogicEvaluator
+                        EvaluateIn(negate: true);
+                        break;
+                    case OperationCode.BinaryIs:
+                        _valStack.Push(SourceValue.IsIdentical(_valStack.Pop(), _valStack.Pop()));
+                        break;
+                    case OperationCode.BinaryIsNot:
+                        _valStack.Push(SourceValue.IsNotIdentical(_valStack.Pop(), _valStack.Pop()));
+                        break;
 
-                // -- Control Structure Operations ------------------------------------------------
-                case OperationCode.JumpIfFalseOrPop:
-                    return ExecuteJumpIfFalseOrPop(instr.Operand);
-                case OperationCode.JumpIfTrueOrPop:
-                    return ExecuteJumpIfTrueOrPop(instr.Operand);
-                case OperationCode.JumpIfFalse:
-                    return ExecuteJumpIfFalse(instr.Operand);
-                case OperationCode.JumpPastElseBranches:
-                case OperationCode.JumpToLoopStart:
-                    return ExecuteJump(instr.Operand);
+                    // -- Unary Operations-------------------------------------------------------------
+                    case OperationCode.UnaryNot:
+                        _valStack.Push(SourceValue.Not(_valStack.Pop()));
+                        break;
+                    case OperationCode.UnaryNegate:
+                        _valStack.Push(SourceValue.Negate(_valStack.Pop()));
+                        break;
 
-                // -- Variable Operations ---------------------------------------------------------
-                case OperationCode.AssignLocal:
-                    ExecuteAssignVariable(instr.Operand);
-                    break;
-                case OperationCode.PushVariableValue:
-                    ExecutePushVariableValue(instr.Operand);
-                    break;
-                case OperationCode.AssignGlobal:
-                    ExecuteAssignGlobal(instr.Operand);
-                    break;
-                case OperationCode.PushGlobalValue:
-                    ExecutePushGlobalValue(instr.Operand);
-                    break;
-                case OperationCode.AssignNonLocal:
-                    ExecuteAssignNonLocal(instr.Operand);
-                    break;
-                case OperationCode.PushNonLocalValue:
-                    ExecutePushNonLocalValue(instr.Operand);
-                    break;
+                    // -- Control Structure Operations ------------------------------------------------
+                    case OperationCode.JumpIfFalseOrPop:
+                        advance = ExecuteJumpIfFalseOrPop(instr.Operand);
+                        break;
+                    case OperationCode.JumpIfTrueOrPop:
+                        advance = ExecuteJumpIfTrueOrPop(instr.Operand);
+                        break;
+                    case OperationCode.JumpIfFalse:
+                        advance = ExecuteJumpIfFalse(instr.Operand);
+                        break;
+                    case OperationCode.JumpPastElseBranches:
+                    case OperationCode.JumpToLoopStart:
+                        advance = ExecuteJump(instr.Operand);
+                        break;
 
-                // -- Attribute Operations --------------------------------------------------------
-                case OperationCode.AssignAttribute:
-                    ExecuteAssignAttribute(instr.Operand);
-                    break;
-                case OperationCode.PushAttributeValue:
-                    ExecutePushAttribute(instr.Operand);
-                    break;
+                    // -- Variable Operations ---------------------------------------------------------
+                    case OperationCode.AssignLocal:
+                        ExecuteAssignVariable(instr.Operand);
+                        break;
+                    case OperationCode.PushVariableValue:
+                        ExecutePushVariableValue(instr.Operand);
+                        break;
+                    case OperationCode.AssignGlobal:
+                        ExecuteAssignGlobal(instr.Operand);
+                        break;
+                    case OperationCode.PushGlobalValue:
+                        ExecutePushGlobalValue(instr.Operand);
+                        break;
+                    case OperationCode.AssignNonLocal:
+                        ExecuteAssignNonLocal(instr.Operand);
+                        break;
+                    case OperationCode.PushNonLocalValue:
+                        ExecutePushNonLocalValue(instr.Operand);
+                        break;
 
-                // -- Collection Operations -------------------------------------------------------
-                case OperationCode.PushNewSourceList:
-                    ExecutePushNewSourceList(instr.Operand);
-                    break;
-                case OperationCode.PushNewSourceDictionary:
-                    ExecutePushNewSourceDict(instr.Operand);
-                    break;
-                case OperationCode.PushNewSourceSet:
-                    ExecutePushNewSourceSet(instr.Operand);
-                    break;
-                case OperationCode.PushNewSourceSetFromConstant:
-                    ExecutePushNewSourceSetFromConstant(instr.Operand);
-                    break;
+                    // -- Attribute Operations --------------------------------------------------------
+                    case OperationCode.AssignAttribute:
+                        ExecuteAssignAttribute(instr.Operand);
+                        break;
+                    case OperationCode.PushAttributeValue:
+                        ExecutePushAttribute(instr.Operand);
+                        break;
 
-                // -- Iterator Operations ---------------------------------------------------------
-                case OperationCode.PushNewIteratorWithValue:
-                    ExecutePushNewIterator();
-                    break;
-                case OperationCode.JumpOrForIteratorNext:
-                    return ExecuteJumpOrIterateFor(instr.Operand);
+                    // -- Collection Operations -------------------------------------------------------
+                    case OperationCode.PushNewSourceList:
+                        ExecutePushNewSourceList(instr.Operand);
+                        break;
+                    case OperationCode.PushNewSourceDictionary:
+                        ExecutePushNewSourceDict(instr.Operand);
+                        break;
+                    case OperationCode.PushNewSourceSet:
+                        ExecutePushNewSourceSet(instr.Operand);
+                        break;
+                    case OperationCode.PushNewSourceSetFromConstant:
+                        ExecutePushNewSourceSetFromConstant(instr.Operand);
+                        break;
 
-                // -- Subscript Operations ---------------------------------------------------------
-                case OperationCode.AssignSubscript:
-                    ExecuteAssignSubscript();
-                    break;
-                case OperationCode.PushSubscriptValue:
-                    ExecutePushSubscriptValue();
-                    break;
-                case OperationCode.PushSubscriptSliceValue:
-                    ExecutePushSubscriptSliceValue();
-                    break;
+                    // -- Iterator Operations ---------------------------------------------------------
+                    case OperationCode.PushNewIteratorWithValue:
+                        ExecutePushNewIterator();
+                        break;
+                    case OperationCode.JumpOrForIteratorNext:
+                        advance = ExecuteJumpOrIterateFor(instr.Operand);
+                        break;
 
-                // -- Function Call Operations ----------------------------------------------------
-                case OperationCode.CallFunction:
-                    // If false, the bytecodeChunk will have switched to the called closure's
-                    return ExecuteCallFunction(instr.Operand);
-                case OperationCode.PushReturnValue:
-                    ExecuteReturn();
-                    return StayAtInstruction;
-                case OperationCode.PushNewSourceFunction:
-                    ExecutePushNewSourceFunction();
-                    break;
-                case OperationCode.PushNewSourceClass:
-                    ExecutePushNewSourceClass(instr.Operand);
-                    break;
+                    // -- Subscript Operations ---------------------------------------------------------
+                    case OperationCode.AssignSubscript:
+                        ExecuteAssignSubscript();
+                        break;
+                    case OperationCode.PushSubscriptValue:
+                        ExecutePushSubscriptValue();
+                        break;
+                    case OperationCode.PushSubscriptSliceValue:
+                        ExecutePushSubscriptSliceValue();
+                        break;
 
-                // -- Expression Evaluation Operations --------------------------------------------
-                case OperationCode.CoerceToStr:
-                    _valStack.Push(new SourceValue(_valStack.Pop().ToString()));
-                    break;
-                case OperationCode.PopExpressionStatementResult:
-                    _exprStmntVal = _valStack.Count != 0 ? _valStack.Pop() : SourceValue.None;
-                    break;
-                default:
-                    throw new NotImplementedException($"Execution of {instr.Code} is not implemented.");
+                    // -- Function Call Operations ----------------------------------------------------
+                    case OperationCode.CallFunction:
+                        // If false, the bytecodeChunk will have switched to the called closure's
+                        advance = ExecuteCallFunction(instr.Operand);
+                        break;
+                    case OperationCode.PushReturnValue:
+                        ExecuteReturn();
+                        advance = StayAtInstruction;
+                        break;
+                    case OperationCode.PushNewSourceFunction:
+                        ExecutePushNewSourceFunction();
+                        break;
+                    case OperationCode.PushNewSourceClass:
+                        ExecutePushNewSourceClass(instr.Operand);
+                        break;
+
+                    // -- Expression Evaluation Operations --------------------------------------------
+                    case OperationCode.CoerceToStr:
+                        _valStack.Push(new SourceValue(_valStack.Pop().ToString()));
+                        break;
+                    case OperationCode.PopExpressionStatementResult:
+                        _exprStmntVal = _valStack.Count != 0 ? _valStack.Pop() : SourceValue.None;
+                        break;
+                    default:
+                        throw new NotImplementedException($"Execution of {instr.Code} is not implemented.");
+                }
+
+                if (advance)
+                {
+                    _callStack.MoveToNextInstruction();
+                }
             }
-
-            return GoToNextInstruction;
         }
 
         /// <summary>
@@ -269,8 +279,9 @@ namespace Chow.Interpreter.VM
 
         #region Binary Operations
 
-        // Kept out of Execute's switch: written inline there, these three cases slowed every
-        // instruction by about 10% in a Release build, presumably by worsening that large method's codegen.
+        // Kept out of ExecuteInstructions' switch: written inline there, these three cases slowed every
+        // instruction by about 10% in a Release build. That was measured while the switch's method was
+        // entered once per instruction, and has not been measured again since the loop moved into it.
         void ExecuteBitwise(OperationCode code)
         {
             var r = _valStack.Pop();
@@ -785,6 +796,10 @@ namespace Chow.Interpreter.VM
 
             switch (toObjVal)
             {
+                // Built-ins and built-in methods have this shape. It is tested first because every
+                // case below is a type test they would fail, and none of those cases can match it.
+                case Func<SourceValue[], SourceValue> funcSourceParams:
+                    return funcSourceParams.Invoke(args ?? Array.Empty<SourceValue>());
                 case Action action:
                     ThrowIfArguments(calleeValue, args);
                     action.Invoke();

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
 using Chow.Interpreter.VM;
@@ -13,40 +12,22 @@ namespace Chow.SourceData
     static class ComparisonEvaluator
     {
         // Python treats bool as a subtype of int; any float operand promotes the whole comparison to float.
-        static readonly IReadOnlyDictionary<(DataType, DataType), DataType> DataTypeConversionMap =
-            new Dictionary<(DataType left, DataType right), DataType>
+        // A dense table indexed by (left, right) DataType, as ArithmeticEvaluator's are, so a lookup
+        // is two array indexes. A null entry means the pair is neither numeric nor two strings.
+        static readonly DataType?[,] DataTypeConversionMap = ArithmeticEvaluator.BuildConversionMap(
+            new[]
             {
-                {
-                    (DataType.Bool, DataType.Bool), DataType.Long
-                },
-                {
-                    (DataType.Bool, DataType.Long), DataType.Long
-                },
-                {
-                    (DataType.Long, DataType.Bool), DataType.Long
-                },
-                {
-                    (DataType.Bool, DataType.Double), DataType.Double
-                },
-                {
-                    (DataType.Double, DataType.Bool), DataType.Double
-                },
-                {
-                    (DataType.Long, DataType.Long), DataType.Long
-                },
-                {
-                    (DataType.Long, DataType.Double), DataType.Double
-                },
-                {
-                    (DataType.Double, DataType.Long), DataType.Double
-                },
-                {
-                    (DataType.Double, DataType.Double), DataType.Double
-                },
-                {
-                    (DataType.Str, DataType.Str), DataType.Str
-                }
-            };
+                (DataType.Bool, DataType.Bool, DataType.Long),
+                (DataType.Bool, DataType.Long, DataType.Long),
+                (DataType.Long, DataType.Bool, DataType.Long),
+                (DataType.Bool, DataType.Double, DataType.Double),
+                (DataType.Double, DataType.Bool, DataType.Double),
+                (DataType.Long, DataType.Long, DataType.Long),
+                (DataType.Long, DataType.Double, DataType.Double),
+                (DataType.Double, DataType.Long, DataType.Double),
+                (DataType.Double, DataType.Double, DataType.Double),
+                (DataType.Str, DataType.Str, DataType.Str)
+            });
 
         #region Equality Operations
 
@@ -104,12 +85,14 @@ namespace Chow.SourceData
 
         static bool EvaluateOrdering(ref SourceValue l, ref SourceValue r, Operator op)
         {
-            if (!DataTypeConversionMap.TryGetValue((l.DataType, r.DataType), out var convDataType))
+            var convDataType = DataTypeConversionMap[(int)l.DataType, (int)r.DataType];
+
+            if (!convDataType.HasValue)
             {
                 return EvaluateSubsetOrdering(ref l, ref r, op);
             }
 
-            switch (convDataType)
+            switch (convDataType.Value)
             {
                 case DataType.Long:
                     return CompareLong(l.ToLong(), r.ToLong(), op);
@@ -219,10 +202,12 @@ namespace Chow.SourceData
 
         static bool IsEqual(ref SourceValue l, ref SourceValue r)
         {
-            if (DataTypeConversionMap.TryGetValue((l.DataType, r.DataType), out var convDataType))
+            var convDataType = DataTypeConversionMap[(int)l.DataType, (int)r.DataType];
+
+            if (convDataType.HasValue)
             {
                 // Numeric equality follows Python promotion: True == 1 and 1 == 1.0 are both true.
-                switch (convDataType)
+                switch (convDataType.Value)
                 {
                     case DataType.Long:
                         return l.ToLong() == r.ToLong();

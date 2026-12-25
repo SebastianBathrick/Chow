@@ -4,7 +4,8 @@ Chow runs a subset of Python 3. This file lists the known places where the same 
 different result under Chow than under CPython, whether Chow doesn't support something yet or
 supports it but behaves differently.
 
-Every example was run through both Chow and CPython 3.11.0 (64-bit, Windows) on 2026-10-17.
+Every example was run through both Chow and CPython 3.11.0 (64-bit, Windows) on 2026-10-17,
+except the two integer `%` and `//` bugs under Numbers, which were added and run on 2026-12-25.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N`
 suffix is left out.
 
@@ -71,6 +72,8 @@ fail with `NameError` rather than `SyntaxError`.
 |---|---|---|---|---|
 | Integers are 64-bit and wrap silently on overflow | `9223372036854775807 + 1` | `9223372036854775808` | `-9223372036854775808` | Value model |
 | | `2 ** 64` | `18446744073709551616` | `0` | Value model |
+| `%` with a divisor above 2**62 | `5 % 9223372036854775807` | `5` | `-9223372036854775804` (an intermediate sum overflows) | Bug |
+| `%` and `//` of the smallest integer by `-1` | `(-9223372036854775807 - 1) % -1`, `(-9223372036854775807 - 1) // -1` | `0`, `9223372036854775808` | both reach the host as a .NET `OverflowException`, not a `ChowException` | Bug |
 | `int()` of large or underscored strings | `int('99999999999999999999')`, `int('1_000')` | the number | `ValueError: invalid literal for int()` | Value model / Not supported |
 | `==` between int and float above 2**53 converts the int to float | `9007199254740993 == 9007199254740992.0` | `False` | `True` (dict keys compare these exactly) | Bug |
 | Exponent letter in float output | `str(10.0 ** 17)` | `1e+17` | `1E+17` | Bug |

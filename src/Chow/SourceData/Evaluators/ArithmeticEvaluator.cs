@@ -70,7 +70,7 @@ namespace Chow.SourceData
                 (DataType.Bool, DataType.List, DataType.List)
             });
 
-        static DataType?[,] BuildConversionMap((DataType left, DataType right, DataType result)[] pairs)
+        public static DataType?[,] BuildConversionMap((DataType left, DataType right, DataType result)[] pairs)
         {
             var size = Enum.GetValues(typeof(DataType)).Length;
             var map = new DataType?[size, size];

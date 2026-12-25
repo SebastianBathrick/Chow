@@ -15,6 +15,10 @@ namespace Chow.Interpreter.VM
         // TODO: Start using "instr" to abbreviate "instruction"
         int _instrIdx;
 
+        // The chunk's instructions, held here too so reading the current one, which happens for
+        // every instruction executed, doesn't go through the chunk.
+        readonly Instruction[] _instrs;
+
         /// <summary>The bytecode bytecodeChunk this frame is executing.</summary>
         public BytecodeChunk BytecodeChunk { get; }
 
@@ -25,10 +29,10 @@ namespace Chow.Interpreter.VM
         public Scope Scope { get; }
 
         /// <summary>The instruction at the current pointer.</summary>
-        public Instruction CurrentInstr => BytecodeChunk[_instrIdx];
+        public Instruction CurrentInstr => _instrs[_instrIdx];
 
         /// <summary>True while the instruction pointer has not reached the end of the bytecodeChunk.</summary>
-        public bool IsInstrToRun => _instrIdx < BytecodeChunk.InstructionCount;
+        public bool IsInstrToRun => _instrIdx < _instrs.Length;
 
         /// <summary>Source line number associated with the current instruction.</summary>
         public int CurrentLineNum => BytecodeChunk.GetLineIndex(_instrIdx);
@@ -51,6 +55,7 @@ namespace Chow.Interpreter.VM
         public StackFrame(BytecodeChunk bytecodeChunk, Scope scope)
         {
             BytecodeChunk = bytecodeChunk;
+            _instrs = bytecodeChunk.Instructions;
             Scope = scope;
             _instrIdx = InitInstrIdx;
         }

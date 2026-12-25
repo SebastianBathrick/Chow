@@ -1,42 +1,49 @@
-using System.Collections.Generic;
+using Chow.Interpreter.VM;
 using Chow.SourceData;
 
 namespace Chow.Bytecode
 {
-    class BytecodeChunk
+    /// <summary>
+    /// A compiled unit of bytecode: its instructions, the source line of each, and the constants and
+    /// names their operands index. A chunk is made by a <see cref="BytecodeChunkBuilder"/> and never
+    /// changes afterwards, which is what lets the same chunk be run any number of times.
+    /// </summary>
+    sealed class BytecodeChunk
     {
-        const int NoOperand = -1;
+        /// <summary>
+        /// A chunk with no instructions, for a <see cref="Processor"/> that only calls a closure.
+        /// </summary>
+        public static readonly BytecodeChunk Empty = new BytecodeChunkBuilder().Build();
 
         #region Fields
-        
-        readonly List<Instruction> _instrList = new List<Instruction>();
-        readonly List<SourceValue> _constPool = new List<SourceValue>();
 
-        readonly List<string> _varNames = new List<string>();
-        readonly List<int> _instrLines = new List<int>();
+        readonly int[] _instrLines;
+
+        readonly SourceValue[] _constPool;
+        readonly string[] _varNames;
 
         #endregion
-        
+
         #region Properties
-        
-        public int InstructionCount => _instrList.Count;
 
-        public Instruction this[int index] => _instrList[index];
+        /// <summary>
+        /// The instructions in execution order. This is the chunk's own array, handed out so a
+        /// <see cref="StackFrame"/> can index it directly; nothing may write to it.
+        /// </summary>
+        public Instruction[] Instructions { get; }
 
         #endregion
-        
+
+        /// <summary>Takes ownership of the arrays: the caller must not keep or change them.</summary>
+        public BytecodeChunk(Instruction[] instrs, int[] instrLines, SourceValue[] constPool, string[] varNames)
+        {
+            Instructions = instrs;
+            _instrLines = instrLines;
+            _constPool = constPool;
+            _varNames = varNames;
+        }
+
         #region Instruction Methods
-
-        public void Add(OperationCode code, int line, int operand = NoOperand)
-        {
-            _instrList.Add(new Instruction(code, operand));
-            _instrLines.Add(line);
-        }
-
-        public void PatchOperand(int insrIdx, int operand)
-        {
-            _instrList[insrIdx] = new Instruction(_instrList[insrIdx].Code, operand);
-        }
 
         public int GetLineIndex(int instrIdx)
         {
@@ -52,40 +59,6 @@ namespace Chow.Bytecode
             return _constPool[operand];
         }
 
-        public int RegisterConstant(SourceValue newConst)
-        {
-            var constIndex = _constPool.IndexOf(newConst);
-
-            if (constIndex >= 0)
-            {
-                return constIndex;
-            }
-
-            constIndex = _constPool.Count;
-            _constPool.Add(newConst);
-            return constIndex;
-        }
-
-        /// <summary>
-        /// Registers an object constant, reusing an existing slot only for the same object. Frozensets
-        /// need this: equal sets such as <c>{1, 2, 3}</c> and <c>{True, 2, 3}</c> are distinct constants.
-        /// </summary>
-        public int RegisterConstantByReference(SourceValue newConst)
-        {
-            var newObject = newConst.ToObject();
-
-            for (var i = 0; i < _constPool.Count; i++)
-            {
-                if (ReferenceEquals(_constPool[i].ToObject(), newObject))
-                {
-                    return i;
-                }
-            }
-
-            _constPool.Add(newConst);
-            return _constPool.Count - 1;
-        }
-
         #endregion
 
         #region Variable Name Methods
@@ -93,25 +66,6 @@ namespace Chow.Bytecode
         public string GetVariableName(int operand)
         {
             return _varNames[operand];
-        }
-
-        public int FindVariableName(string name)
-        {
-            return _varNames.IndexOf(name);
-        }
-
-        public int RegisterVariableName(string varName)
-        {
-            var existing = FindVariableName(varName);
-
-            if (existing >= 0)
-            {
-                return existing;
-            }
-
-            var operand = _varNames.Count;
-            _varNames.Add(varName);
-            return operand;
         }
 
         #endregion

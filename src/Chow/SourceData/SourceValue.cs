@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Chow.Code;
@@ -527,18 +528,55 @@ namespace Chow.SourceData
         
         #endregion
 
+        // Add, Subtract, Multiply and the comparisons answer int-with-int and float-with-float here,
+        // inline in the instruction loop, which skips the evaluator's table lookup and conversions.
+        // Every other pairing goes to the evaluator. Each of these branches must give exactly what
+        // its evaluator gives for the same operands; OperatorFastPathTests checks that they do.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue Add(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long + r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl + r._dbl);
+            }
+
             return ArithmeticEvaluator.Add(ref r, ref l);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue Subtract(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long - r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl - r._dbl);
+            }
+
             return ArithmeticEvaluator.Subtract(ref r, ref l);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue Multiply(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long * r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl * r._dbl);
+            }
+
             return ArithmeticEvaluator.Multiply(ref r, ref l);
         }
 
@@ -567,13 +605,35 @@ namespace Chow.SourceData
             return ArithmeticEvaluator.EvaluateNegation(ref operand);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue IsEqual(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long == r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl == r._dbl);
+            }
+
             return ComparisonEvaluator.EvaluateEqual(ref r, ref l);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue IsNotEqual(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long != r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl != r._dbl);
+            }
+
             return ComparisonEvaluator.EvaluateNotEqual(ref r, ref l);
         }
 
@@ -587,23 +647,67 @@ namespace Chow.SourceData
             return ComparisonEvaluator.EvaluateIsNot(ref r, ref l);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue IsLess(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long < r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl < r._dbl);
+            }
+
             return ComparisonEvaluator.EvaluateLess(ref r, ref l);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue IsGreater(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long > r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl > r._dbl);
+            }
+
             return ComparisonEvaluator.EvaluateGreater(ref r, ref l);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue IsLessOrEqual(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long <= r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl <= r._dbl);
+            }
+
             return ComparisonEvaluator.EvaluateLessEqual(ref r, ref l);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue IsGreaterOrEqual(SourceValue r, SourceValue l)
         {
+            if (l.DataType == DataType.Long && r.DataType == DataType.Long)
+            {
+                return new SourceValue(l._long >= r._long);
+            }
+
+            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            {
+                return new SourceValue(l._dbl >= r._dbl);
+            }
+
             return ComparisonEvaluator.EvaluateGreaterEqual(ref r, ref l);
         }
 

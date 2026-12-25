@@ -10,7 +10,8 @@ namespace Chow.Interpreter.Compilation
 {
     sealed class Compiler
     {
-        readonly BytecodeChunk _bytecodeChunk;
+        // The chunk being built. It becomes a BytecodeChunk only once this compiler has finished.
+        readonly BytecodeChunkBuilder _bytecodeChunk;
         readonly Stack<LoopContext> _loopContextStack;
         readonly Node _root;
 
@@ -37,7 +38,7 @@ namespace Chow.Interpreter.Compilation
 
         Compiler(Node root, ConstantSetCache constantSets)
         {
-            _bytecodeChunk = new BytecodeChunk();
+            _bytecodeChunk = new BytecodeChunkBuilder();
             _root = root;
             _constantSets = constantSets;
             _pendingEndJumps = new List<int>();
@@ -56,7 +57,7 @@ namespace Chow.Interpreter.Compilation
                 CompileTargetNode(statement);
             }
 
-            return _bytecodeChunk;
+            return _bytecodeChunk.Build();
         }
 
         BytecodeChunk CompileFunctionBody()
@@ -83,7 +84,7 @@ namespace Chow.Interpreter.Compilation
             _bytecodeChunk.Add(OperationCode.PushConstantValue, funcNode.LineNumber, noneIdx);
             _bytecodeChunk.Add(OperationCode.PushReturnValue, funcNode.LineNumber);
 
-            return _bytecodeChunk;
+            return _bytecodeChunk.Build();
         }
 
         void CompileTargetNode(Node targetNode)
