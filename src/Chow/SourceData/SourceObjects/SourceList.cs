@@ -302,6 +302,11 @@ namespace Chow.SourceData
             return result;
         }
 
+        /// <summary>
+        /// A new list holding <paramref name="a"/>'s items <paramref name="n"/> times over. The
+        /// caller checks that the result's length fits in an int.
+        /// </summary>
+        /// <exception cref="MemoryException">The result is too large to allocate.</exception>
         public static SourceList Repeat(SourceList a, int n)
         {
             var result = new SourceList();
@@ -311,9 +316,21 @@ namespace Chow.SourceData
                 return result;
             }
 
-            for (var i = 0; i < n; i++)
+            try
             {
-                result._elements.AddRange(a._elements);
+                // Sized up front so that a result too large to allocate fails here, on one
+                // allocation, before any of it has been built.
+                result._elements.Capacity = a._elements.Count * n;
+
+                for (var i = 0; i < n; i++)
+                {
+                    result._elements.AddRange(a._elements);
+                }
+            }
+            catch (OutOfMemoryException)
+            {
+                // CPython raises MemoryError when it can't allocate the list either.
+                throw new MemoryException();
             }
 
             return result;

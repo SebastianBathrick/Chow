@@ -139,12 +139,33 @@ public class ChowExceptionTests
     [TestCase("[1, 2][::0]", typeof(ValueException))]
     [TestCase("[1].pop(0, 1)", typeof(DataTypeException))]
     [TestCase("[1].insert(\"a\", 2)", typeof(DataTypeException))]
+    [TestCase("\"a\" * 9223372036854775807", typeof(MemoryException))]
+    [TestCase("[1] * 9223372036854775807", typeof(MemoryException))]
     public void Run_ScriptError_ThrowsChowError(string sourceCode, Type expectedType)
     {
         var exception = Assert.Catch<RuntimeException>(() => ChowEngine.Run(sourceCode));
 
         Assert.That(exception, Is.InstanceOf(expectedType));
         Assert.That(exception!.LineNumber, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void Run_SequenceRepeatedPastSizeLimit_ThrowsBareMemoryError()
+    {
+        var exception = Assert.Throws<MemoryException>(() => ChowEngine.Run("[1] * 9223372036854775807"));
+
+        // Python: MemoryError carries no description.
+        Assert.That(exception!.Message, Is.EqualTo("MemoryError on line 1"));
+    }
+
+    // These reached the host as a .NET OverflowException. Python: 0, and 9223372036854775808 for
+    // the other two, which is one past the largest 64-bit integer and so wraps to the smallest.
+    [TestCase("(-9223372036854775807 - 1) % -1", 0L)]
+    [TestCase("(-9223372036854775807 - 1) // -1", long.MinValue)]
+    [TestCase("abs(-9223372036854775807 - 1)", long.MinValue)]
+    public void Run_SmallestIntAtOverflowEdge_ReturnsValue(string sourceCode, long expected)
+    {
+        Assert.That(ChowEngine.Run(sourceCode), Is.EqualTo((ChowObject)expected));
     }
 
     [Test]

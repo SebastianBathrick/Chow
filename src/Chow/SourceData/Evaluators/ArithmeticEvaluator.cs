@@ -9,6 +9,9 @@ namespace Chow.SourceData
     {
         const int IsDoubleEqualInteger = 0;
 
+        // A .NET string or list counts its items with an int, so no repeat can be longer than this.
+        const int MaxSequenceLength = int.MaxValue;
+
         // Conversion tables are dense 2D arrays indexed by (left, right) DataType so the
         // per-operation lookup is two array indexes instead of hashing a tuple key.
         // A null entry means the operand pair is unsupported for that operator.
@@ -144,8 +147,8 @@ namespace Chow.SourceData
                         : r.ToString();
 
                     var count = l.DataType == DataType.Str
-                        ? ToRepeatCount(ref r)
-                        : ToRepeatCount(ref l);
+                        ? ToRepeatCount(ref r, str.Length)
+                        : ToRepeatCount(ref l, str.Length);
 
                     return new SourceValue(RepeatString(str, count));
                 }
@@ -157,8 +160,8 @@ namespace Chow.SourceData
                         : (SourceList)r.ToObject();
 
                     var count = l.DataType == DataType.List
-                        ? ToRepeatCount(ref r)
-                        : ToRepeatCount(ref l);
+                        ? ToRepeatCount(ref r, list.Length)
+                        : ToRepeatCount(ref l, list.Length);
 
                     return new SourceValue(SourceList.Repeat(list, count));
                 }
@@ -212,7 +215,8 @@ namespace Chow.SourceData
                 throw new ZeroDivisionException();
             }
 
-            // Same divisor-sign fix as ModLong; needed because float `%` also follows C# rules.
+            // C# `%` keeps the dividend's sign; Python keeps the divisor's sign.
+            // Adding r before the second `%` shifts the result into [0, |r|) or (-|r|, 0].
             return (l % r + r) % r;
         }
 
@@ -223,9 +227,24 @@ namespace Chow.SourceData
                 throw new ZeroDivisionException();
             }
 
+            // Every integer is a multiple of -1. Answered here because .NET raises an
+            // OverflowException for the smallest integer `%` -1.
+            if (r == -1L)
+            {
+                return 0L;
+            }
+
             // C# `%` keeps the dividend's sign; Python keeps the divisor's sign.
-            // Adding r before the second `%` shifts the result into [0, |r|) or (-|r|, 0].
-            return (l % r + r) % r;
+            var remainder = l % r;
+
+            // A remainder with the wrong sign is one divisor away from Python's. The two have
+            // opposite signs and the remainder is the smaller, so their sum cannot overflow.
+            if (remainder != 0L && remainder < 0L != r < 0L)
+            {
+                remainder += r;
+            }
+
+            return remainder;
         }
 
         #endregion
@@ -266,6 +285,14 @@ namespace Chow.SourceData
             if (r == 0L)
             {
                 throw new ZeroDivisionException();
+            }
+
+            // Dividing by -1 negates. Answered here because .NET raises an OverflowException for
+            // the smallest integer `/` -1. Negating that one wraps, as integer overflow does
+            // everywhere else.
+            if (r == -1L)
+            {
+                return unchecked(-l);
             }
 
             var q = l / r;
@@ -398,10 +425,28 @@ namespace Chow.SourceData
             return divisor.CompareTo(0.0) == IsDoubleEqualInteger;
         }
 
-        static int ToRepeatCount(ref SourceValue value)
+        /// <summary>
+        /// The number of times to repeat a sequence of <paramref name="length"/> items, or zero
+        /// when the result is empty whatever the count is.
+        /// </summary>
+        /// <exception cref="MemoryException">The result would have more items than
+        /// <see cref="MaxSequenceLength"/>.</exception>
+        static int ToRepeatCount(ref SourceValue value, int length)
         {
-            // Repeat helpers currently take int counts; keep overflow explicit instead of silently truncating.
-            return checked((int)value.ToLong());
+            var count = value.ToLong();
+
+            if (count <= 0L || length == 0)
+            {
+                return 0;
+            }
+
+            // Compared by division because the product itself may not fit in 64 bits.
+            if (count > MaxSequenceLength / length)
+            {
+                throw new MemoryException();
+            }
+
+            return (int)count;
         }
 
         static string RepeatString(string source, int count)
@@ -412,14 +457,23 @@ namespace Chow.SourceData
                 return string.Empty;
             }
 
-            var builder = new StringBuilder(source.Length * count);
-
-            for (var index = 0; index < count; index++)
+            try
             {
-                builder.Append(source);
-            }
+                var builder = new StringBuilder(source.Length * count);
 
-            return builder.ToString();
+                for (var index = 0; index < count; index++)
+                {
+                    builder.Append(source);
+                }
+
+                return builder.ToString();
+            }
+            catch (OutOfMemoryException)
+            {
+                // The length is within MaxSequenceLength, but the runtime or the machine can't
+                // hold a string that long. CPython raises MemoryError for the same failure.
+                throw new MemoryException();
+            }
         }
 
         #endregion

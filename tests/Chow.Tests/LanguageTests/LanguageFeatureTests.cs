@@ -3775,6 +3775,11 @@ public class LanguageFeatureTests
         ),
 
         new(
+            "abs(-9223372036854775807)",
+            9223372036854775807
+        ),
+
+        new(
             "len([1, 2, 3])",
             3
         ),

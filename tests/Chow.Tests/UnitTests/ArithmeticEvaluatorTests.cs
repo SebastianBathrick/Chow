@@ -1,11 +1,13 @@
-﻿using Chow;
+﻿using System.Numerics;
+using Chow;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
 
 namespace Chow.Tests.UnitTests;
 
 /// <summary>
-/// Expected values verified against Python 3.11 REPL (2026-06-05).
+/// Expected values verified against Python 3.11 REPL (2026-06-05). The large-operand, minus-one
+/// and size-limit cases were verified against Python 3.11.0 on 2026-12-25.
 /// </summary>
 public class ArithmeticEvaluatorTests
 {
@@ -199,6 +201,49 @@ public class ArithmeticEvaluatorTests
     }
 
     [Test]
+    public void Multiplication_EmptySequenceByLargestInt_ReturnsEmptySequence()
+    {
+        // Python: '' * 9223372036854775807 -> '' and [] * 9223372036854775807 -> []
+        AssertResult(ArithmeticEvaluator.Multiply, S(""), L(long.MaxValue), DataType.Str, "");
+        AssertValueResult(ArithmeticEvaluator.Multiply, List(), L(long.MaxValue), List());
+    }
+
+    [Test]
+    public void Multiplication_SequenceBySmallestInt_ReturnsEmptySequence()
+    {
+        // Python: 'ab' * (-9223372036854775807 - 1) -> '' and [1] * (-9223372036854775807 - 1) -> []
+        AssertResult(ArithmeticEvaluator.Multiply, S("ab"), L(long.MinValue), DataType.Str, "");
+        AssertValueResult(ArithmeticEvaluator.Multiply, List(L(1)), L(long.MinValue), List());
+    }
+
+    // Python: 'a' * 9223372036854775807 and [1] * 9223372036854775807 -> MemoryError. In the other
+    // cases the result would have just over 2**31 - 1 items, the most a .NET string or list can
+    // hold. CPython builds those when it has the memory; Chow refuses them before building anything.
+    [TestCase(1, long.MaxValue)]
+    [TestCase(1, int.MaxValue + 1L)]
+    [TestCase(2, 1L << 30)]
+    [TestCase(3, 715827883L)]
+    public void Multiplication_SequenceByCountPastSizeLimit_RaisesMemoryError(int length, long count)
+    {
+        var str = S(new string('a', length));
+        var list = List(Enumerable.Repeat(L(1), length).ToArray());
+
+        Assert.Throws<MemoryException>(() => Evaluate(ArithmeticEvaluator.Multiply, str, L(count)));
+        Assert.Throws<MemoryException>(() => Evaluate(ArithmeticEvaluator.Multiply, L(count), str));
+        Assert.Throws<MemoryException>(() => Evaluate(ArithmeticEvaluator.Multiply, list, L(count)));
+        Assert.Throws<MemoryException>(() => Evaluate(ArithmeticEvaluator.Multiply, L(count), list));
+    }
+
+    [Test]
+    public void Multiplication_StrTooLongToAllocate_RaisesMemoryError()
+    {
+        // 2**31 - 1 characters is within the size limit but longer than any .NET string, so the
+        // runtime refuses the allocation outright and the test uses no memory.
+        Assert.Throws<MemoryException>(
+            () => Evaluate(ArithmeticEvaluator.Multiply, S("a"), L(int.MaxValue)));
+    }
+
+    [Test]
     public void Multiplication_StrFloat_RaisesTypeError()
     {
         // Python: "a" * 2.5 -> TypeError
@@ -297,6 +342,71 @@ public class ArithmeticEvaluatorTests
             () => Evaluate(ArithmeticEvaluator.Mod, L(7), L(0)));
     }
 
+    // Python: left % right -> expected
+    [TestCase(5L, long.MaxValue, 5L)]
+    [TestCase(-5L, long.MaxValue, 9223372036854775802L)]
+    [TestCase(5L, -long.MaxValue, -9223372036854775802L)]
+    [TestCase(-5L, -long.MaxValue, -5L)]
+    [TestCase(4611686018427387904L, 4611686018427387905L, 4611686018427387904L)]
+    [TestCase(-4611686018427387904L, 4611686018427387905L, 1L)]
+    [TestCase(long.MinValue, long.MaxValue, 9223372036854775806L)]
+    [TestCase(long.MaxValue, long.MinValue, -1L)]
+    [TestCase(5L, long.MinValue, -9223372036854775803L)]
+    [TestCase(-5L, long.MinValue, -5L)]
+    [TestCase(long.MinValue, -1L, 0L)]
+    [TestCase(long.MaxValue, -1L, 0L)]
+    [TestCase(7L, -1L, 0L)]
+    [TestCase(-7L, -1L, 0L)]
+    [TestCase(6L, -3L, 0L)]
+    public void Modulus_LargeOrMinusOneOperand_ReturnsPythonResult(long left, long right, long expected)
+    {
+        AssertResult(ArithmeticEvaluator.Mod, L(left), L(right), DataType.Long, expected);
+    }
+
+    [Test]
+    public void ModulusAndFloorDivision_EveryEdgeValuePair_MatchUnboundedIntegers()
+    {
+        long[] edgeValues =
+        [
+            long.MinValue, long.MinValue + 1, -(1L << 62) - 1, -(1L << 62), -7, -3, -2, -1,
+            0, 1, 2, 3, 7, 1L << 62, (1L << 62) + 1, long.MaxValue - 1, long.MaxValue
+        ];
+
+        foreach (var left in edgeValues)
+        {
+            foreach (var right in edgeValues)
+            {
+                if (right == 0)
+                {
+                    continue;
+                }
+
+                // Floor division done in integers of any size, as Python does it.
+                var quotient = BigInteger.DivRem(left, right, out var remainder);
+
+                if (!remainder.IsZero && remainder.Sign != Math.Sign(right))
+                {
+                    quotient -= 1;
+                    remainder += right;
+                }
+
+                // The low 64 bits of the quotient: what Chow keeps of a result that overflows.
+                // Only the smallest integer divided by -1 does.
+                var wrappedQuotient = unchecked((long)(ulong)(quotient & ulong.MaxValue));
+
+                Assert.That(
+                    Evaluate(ArithmeticEvaluator.Mod, L(left), L(right)).ToLong(),
+                    Is.EqualTo((long)remainder),
+                    $"{left} % {right}");
+
+                Assert.That(
+                    Evaluate(ArithmeticEvaluator.EvaluateFloorDivision, L(left), L(right)).ToLong(),
+                    Is.EqualTo(wrappedQuotient),
+                    $"{left} // {right}");
+            }
+        }
+    }
+
     #endregion
 
     #region Floor Division  (Python: //)
@@ -334,6 +444,32 @@ public class ArithmeticEvaluatorTests
     {
         // Python: 7.5 // 2.1 -> 3.0
         AssertResult(ArithmeticEvaluator.EvaluateFloorDivision, D(7.5), D(2.1), DataType.Double, 3.0);
+    }
+
+    // Python: left // right -> expected
+    [TestCase(long.MaxValue, -1L, -long.MaxValue)]
+    [TestCase(7L, -1L, -7L)]
+    [TestCase(-7L, -1L, 7L)]
+    [TestCase(long.MinValue, long.MaxValue, -2L)]
+    [TestCase(long.MaxValue, long.MinValue, -1L)]
+    [TestCase(long.MinValue, 3L, -3074457345618258603L)]
+    [TestCase(long.MinValue, -3L, 3074457345618258602L)]
+    public void FloorDivision_LargeOrMinusOneOperand_ReturnsPythonResult(long left, long right, long expected)
+    {
+        AssertResult(ArithmeticEvaluator.EvaluateFloorDivision, L(left), L(right), DataType.Long, expected);
+    }
+
+    [Test]
+    public void FloorDivision_SmallestIntByMinusOne_Wraps()
+    {
+        // Python: (-9223372036854775807 - 1) // -1 -> 9223372036854775808. That is one past the
+        // largest 64-bit integer, so Chow wraps to the smallest, as it does on any overflow.
+        AssertResult(
+            ArithmeticEvaluator.EvaluateFloorDivision,
+            L(long.MinValue),
+            L(-1),
+            DataType.Long,
+            long.MinValue);
     }
 
     [Test]

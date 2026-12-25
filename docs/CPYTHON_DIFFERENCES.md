@@ -5,7 +5,8 @@ different result under Chow than under CPython, whether Chow doesn't support som
 supports it but behaves differently.
 
 Every example was run through both Chow and CPython 3.11.0 (64-bit, Windows) on 2026-10-17,
-except the two integer `%` and `//` bugs under Numbers, which were added and run on 2026-12-25.
+except four rows added and run on 2026-12-25: `//` and `abs()` at the integer limit, float `%`,
+repeating a sequence, and the length of a range.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N`
 suffix is left out.
 
@@ -72,8 +73,8 @@ fail with `NameError` rather than `SyntaxError`.
 |---|---|---|---|---|
 | Integers are 64-bit and wrap silently on overflow | `9223372036854775807 + 1` | `9223372036854775808` | `-9223372036854775808` | Value model |
 | | `2 ** 64` | `18446744073709551616` | `0` | Value model |
-| `%` with a divisor above 2**62 | `5 % 9223372036854775807` | `5` | `-9223372036854775804` (an intermediate sum overflows) | Bug |
-| `%` and `//` of the smallest integer by `-1` | `(-9223372036854775807 - 1) % -1`, `(-9223372036854775807 - 1) // -1` | `0`, `9223372036854775808` | both reach the host as a .NET `OverflowException`, not a `ChowException` | Bug |
+| | `(-9223372036854775807 - 1) // -1`, `abs(-9223372036854775807 - 1)` | `9223372036854775808` for both | `-9223372036854775808` for both | Value model |
+| Float `%` adds the divisor and reduces again, which loses precision | `0.1 % 3.0`, `5.0 % (10.0 ** 308 * 10.0)` | `0.1`, `5.0` | `0.10000000000000009`, `NaN.0` | Bug |
 | `int()` of large or underscored strings | `int('99999999999999999999')`, `int('1_000')` | the number | `ValueError: invalid literal for int()` | Value model / Not supported |
 | `==` between int and float above 2**53 converts the int to float | `9007199254740993 == 9007199254740992.0` | `False` | `True` (dict keys compare these exactly) | Bug |
 | Exponent letter in float output | `str(10.0 ** 17)` | `1e+17` | `1E+17` | Bug |
@@ -109,6 +110,8 @@ fail with `NameError` rather than `SyntaxError`.
 | Constant set literals with strings CPython had already interned (see below) | `str({'count', 'zork', 'plugh', 'xyzzy'})` | `{'count', 'plugh', 'xyzzy', 'zork'}` | `{'count', 'zork', 'xyzzy', 'plugh'}` | By design |
 | Range indexing, slicing and `in` | `range(5)[2]`, `2 in range(5)` | `2`, `True` | `TypeError` | Not supported |
 | Range equality | `range(3) == range(3)` | `True` | `False` (compares identity) | Bug |
+| Length of a range with more than 2**63 - 1 values | `len(range(-9223372036854775807 - 1, 0, 1))` | `OverflowError: Python int too large to convert to C ssize_t` | `0` | Bug |
+| Repeating a string or list past 2**31 - 1 items, the most a .NET string or list holds | `'a' * 3000000000`, `'ab' * 9223372036854775807` | a 3 GB string when there is memory for it, `OverflowError: repeated string is too long` | `MemoryError` for both | Value model |
 | Hashing ranges, functions, classes and instances | `{range(3): 1}`, `{f: 1}`, `{P(): 1}` | works | `TypeError: unhashable type` | Not supported |
 | Containers check identity before `==` | `x = float('nan')` then `[x] == [x]`, `x in [x]` | `True`, `True` | `False`, `False` | Bug |
 | Self-referencing containers | `a = [1]` then `a.append(a)` then `str(a)` or `a == a` | `[1, [...]]`, `True` | **Crashes the host process** with an uncatchable `StackOverflowException`. A dict holding its own `values()` view does the same. | Bug |

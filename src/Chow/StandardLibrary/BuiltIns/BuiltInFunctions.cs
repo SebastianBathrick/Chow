@@ -299,7 +299,13 @@ namespace Chow.StandardLibrary.BuiltIns
             switch (value.DataType)
             {
                 case DataType.Long:
-                    return new SourceValue(Math.Abs(value.ToLong()));
+                {
+                    var number = value.ToLong();
+
+                    // Not Math.Abs, which raises an OverflowException for the smallest integer.
+                    // Negating that one wraps, as integer overflow does everywhere else.
+                    return new SourceValue(number < 0L ? unchecked(-number) : number);
+                }
                 case DataType.Double:
                     return new SourceValue(Math.Abs(value.ToDouble()));
                 case DataType.Bool:
