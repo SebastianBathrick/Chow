@@ -1,13 +1,20 @@
+using System.Numerics;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
 
 namespace Chow.Tests.UnitTests;
 
 /// <summary>
-/// Expected values verified against Python 3.11.0 dict key behavior.
+/// Expected values verified against Python 3.11.0 dict key behavior. The keys past 64 bits were
+/// verified against Python 3.11.0 on 2026-12-26.
 /// </summary>
 public class PythonKeyComparerTests
 {
+    static readonly BigInteger TwoPow64 = BigInteger.Pow(2, 64);
+
+    // int(1e30): the int that the float nearest to 10**30 is equal to.
+    static readonly BigInteger ExactlyTenPow30Float = BigInteger.Parse("1000000000000000019884624838656");
+
     static IEnumerable<TestCaseData> EqualKeyCases()
     {
         // Python: {1: 'a', 1.0: 'b', True: 'c'} -> {1: 'c'}
@@ -22,6 +29,16 @@ public class PythonKeyComparerTests
         yield return new TestCaseData(new SourceValue("a"), new SourceValue("a")).SetName("Str_Str");
         yield return new TestCaseData(SourceValue.None, SourceValue.None).SetName("None_None");
         yield return new TestCaseData(new SourceValue(double.NaN), new SourceValue(double.NaN)).SetName("NaN_NaN");
+
+        // Python: {2**64: 'a', 2.0**64: 'b'} -> {18446744073709551616: 'b'}, and so on for the others
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue(TwoPow64 - 1 + 1))
+            .SetName("TwoPow64_TwoPow64");
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue(18446744073709551616.0))
+            .SetName("TwoPow64_Float");
+        yield return new TestCaseData(new SourceValue(-TwoPow64), new SourceValue(-18446744073709551616.0))
+            .SetName("MinusTwoPow64_Float");
+        yield return new TestCaseData(new SourceValue(ExactlyTenPow30Float), new SourceValue(1e30))
+            .SetName("IntOfTenPow30Float_Float");
     }
 
     static IEnumerable<TestCaseData> UnequalKeyCases()
@@ -40,6 +57,23 @@ public class PythonKeyComparerTests
             .SetName("LongMax_TwoPow63");
 
         yield return new TestCaseData(new SourceValue(0L), new SourceValue(double.NaN)).SetName("Zero_NaN");
+
+        // Python: 2**64 + 1 == 2.0**64 -> False, and 10**30 == 1e30 -> False: the float nearest to
+        // 10**30 is 1000000000000000019884624838656.
+        yield return new TestCaseData(new SourceValue(TwoPow64 + 1), new SourceValue(18446744073709551616.0))
+            .SetName("TwoPow64PlusOne_Float");
+        yield return new TestCaseData(new SourceValue(BigInteger.Pow(10, 30)), new SourceValue(1e30))
+            .SetName("TenPow30_Float");
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue(TwoPow64 + 1))
+            .SetName("TwoPow64_TwoPow64PlusOne");
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue(long.MaxValue))
+            .SetName("TwoPow64_LongMax");
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue(0L)).SetName("TwoPow64_Zero");
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue("18446744073709551616"))
+            .SetName("TwoPow64_Str");
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue(double.PositiveInfinity))
+            .SetName("TwoPow64_Infinity");
+        yield return new TestCaseData(new SourceValue(TwoPow64), new SourceValue(double.NaN)).SetName("TwoPow64_NaN");
     }
 
     // Parameters are object because SourceValue is internal and NUnit test methods must be public.
@@ -68,6 +102,12 @@ public class PythonKeyComparerTests
             Assert.That(PythonKeyComparer.AreEqual(left, right), Is.False);
             Assert.That(PythonKeyComparer.AreEqual(right, left), Is.False);
         });
+    }
+
+    [Test]
+    public void ValidateHashable_IntPast64Bits_DoesNotThrow()
+    {
+        Assert.DoesNotThrow(() => PythonKeyComparer.ValidateHashable(new SourceValue(TwoPow64)));
     }
 
     [Test]

@@ -1,9 +1,10 @@
 # Differential fuzzing against CPython
 
 Chow reproduces CPython 3.11's dict and set internals, so iteration order, which element of two
-equal ones survives, and when a mutation during iteration raises, all match CPython exactly. Unit
-tests check chosen cases. These scripts check random ones: they generate thousands of programs, run
-each through CPython and through Chow, and compare the results.
+equal ones survives, and when a mutation during iteration raises, all match CPython exactly. Its
+ints grow to any size as CPython's do, and are held in two different ways either side of 64 bits.
+Unit tests check chosen cases. These scripts check random ones: they generate thousands of
+programs, run each through CPython and through Chow, and compare the results.
 
 ## Running
 
@@ -42,6 +43,7 @@ Useful options:
 | `set-literals` | Set displays: constant folding, the frozenset constant and its rebuilds, sharing between equal literals, `for` loops over a literal |
 | `set-literals-names` | Set displays with strings that CPython may already have interned: names in the program, and single characters |
 | `set-algebra` | `\| & - ^` and `< <= > >=` on sets, their methods, `dict_keys` set operations from either side, and `& \| ^` on ints and bools |
+| `ints` | Ints near the 64-bit edge and far past it: `+ - * // % **`, `& \| ^`, comparison with ints and floats, `/` and `float()` rounding, `int()` and `str()`, `round()`, ints as dict keys and set members (CPython hashes them modulo 2**61 - 1), constant folding in set displays, slices, and the `OverflowError`, `IndexError` and `ValueError` an int too large for its use raises |
 | `set-literals-startup` | **Not gated.** Set displays with longer names CPython interns at startup, which Chow can't know about. Reports its match rate (about 97%); see `CPYTHON_DIFFERENCES.md` |
 
 ## Results
@@ -77,6 +79,12 @@ The index picks a program in the file (default 0).
 - **Documented differences are avoided, not matched.** The generators don't produce floats that
   print in exponent form, ordering comparisons between unorderable types, or wrong method arity.
   Chow differs from CPython on each of these, as `CPYTHON_DIFFERENCES.md` lists.
+- **Ints that are too large to print.** CPython won't convert an int of more than 4300 digits to
+  text, and a result is the log as text. The `ints` generator runs each assignment itself as it
+  writes it, so it knows every variable's value and keeps each one small enough. It uses the same
+  knowledge to stay off the listed int bugs: a 64-bit int past 2**53 never meets a float in `==`
+  or `/`, and one past 1000 is never an index or a slice bound. A float is only logged through
+  `int()`.
 
 ## Adding a suite
 

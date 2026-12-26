@@ -13,7 +13,7 @@ namespace Chow.StandardLibrary.BuiltIns
         protected override SourceValue Invoke(SourceValue[] args)
         {
             return args.Length == 0
-                ? new SourceValue(0L) : new SourceValue(args[0].ToLong());
+                ? new SourceValue(0L) : args[0].ToInteger();
         }
     }
 }

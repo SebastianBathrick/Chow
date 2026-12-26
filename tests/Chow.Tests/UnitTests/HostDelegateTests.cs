@@ -1,3 +1,4 @@
+using System.Numerics;
 using Chow;
 
 namespace Chow.Tests.UnitTests;
@@ -192,6 +193,46 @@ public class HostDelegateTests
         var scope = ScopeWith("double", (Func<object, object>)(value => (long)value * 2));
 
         Assert.That(ChowEngine.Run("double(21)", scope), Is.EqualTo((ChowObject)42L));
+    }
+
+    [Test]
+    public void Run_DelegateReturningBigInteger_ReturnsChowInt()
+    {
+        var scope = ScopeWith("big", (Func<object>)(() => BigInteger.Pow(2, 64)));
+
+        // The result is an int the script can do arithmetic with, not an opaque host object.
+        Assert.That(ChowEngine.Run("str(big() + 1)", scope).ToString(), Is.EqualTo("18446744073709551617"));
+    }
+
+    [Test]
+    public void Run_DelegateReturningBigIntegerThatFitsIn64Bits_ReturnsOrdinaryInt()
+    {
+        var scope = ScopeWith("small", (Func<object>)(() => new BigInteger(21)));
+
+        Assert.That(ChowEngine.Run("small() * 2", scope), Is.EqualTo((ChowObject)42L));
+    }
+
+    [Test]
+    public void Run_ObjectDelegateGivenIntPast64Bits_ReceivesBigInteger()
+    {
+        var received = new List<object>();
+        var scope = ScopeWith("log", (Action<object>)(value => received.Add(value)));
+
+        ChowEngine.Run("log(2 ** 64)\nlog(2 ** 62)", scope);
+
+        // An int that fits in 64 bits still arrives as a long.
+        Assert.That(received, Is.EqualTo(new object[] { BigInteger.Pow(2, 64), 1L << 62 }));
+    }
+
+    [Test]
+    public void Run_ChowObjectDelegateGivenIntPast64Bits_ConvertsToBigInteger()
+    {
+        var received = BigInteger.Zero;
+        var scope = ScopeWith("log", (Action<ChowObject>)(value => received = value));
+
+        ChowEngine.Run("log(-(2 ** 64))", scope);
+
+        Assert.That(received, Is.EqualTo(-BigInteger.Pow(2, 64)));
     }
 
     [Test]

@@ -68,6 +68,10 @@ namespace Chow.Code
             {
                 // A built-in type names itself "type"; see GetTypeName(SourceValue).
                 DataType.BuiltIn, "builtin_function_or_method"
+            },
+            {
+                // Python has one int type, whatever the number's size.
+                DataType.BigInt, "int"
             }
         };
 

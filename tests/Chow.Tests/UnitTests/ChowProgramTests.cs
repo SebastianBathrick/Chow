@@ -139,7 +139,7 @@ public class ChowProgramTests
     [TestCase("x = \"abc", typeof(ScannerException))]
     [TestCase("x = ", typeof(SyntaxException))]
     [TestCase("nonlocal x", typeof(SemanticException))]
-    [TestCase("99999999999999999999", typeof(ScannerException))]
+    [TestCase("x = 1 $ 2", typeof(ScannerException))]
     [TestCase("a = [1, 2]\na[0:1] = [3]", typeof(SyntaxException))]
     [TestCase("x = None\nx is", typeof(SyntaxException))]
     [TestCase("x = None\nx is not", typeof(SyntaxException))]
@@ -151,15 +151,37 @@ public class ChowProgramTests
     }
 
     [Test]
-    public void Compile_IntLiteralOutOfRange_ReportsLiteralAndLine()
+    public void Compile_IntLiteralPast64Bits_Compiles()
     {
-        var exception = Assert.Catch<CompileException>(
-            () => ChowEngine.Compile("x = 1\ny = 99999999999999999999"));
+        // An int literal has no size limit until it reaches 4300 digits.
+        var program = ChowEngine.Compile("99999999999999999999");
 
+        Assert.That(ChowEngine.Run(program).ToString(), Is.EqualTo("99999999999999999999"));
+    }
+
+    [Test]
+    public void Compile_IntLiteralOfMoreThan4300Digits_ReportsDigitCountAndLine()
+    {
+        // Python 3.11: the same SyntaxError, raised by its limit on converting text to an int.
+        var exception = Assert.Catch<CompileException>(
+            () => ChowEngine.Compile("x = 1\ny = " + new string('9', 4301)));
+
+        Assert.That(exception, Is.InstanceOf<ScannerException>());
         Assert.That(exception!.LineNumber, Is.EqualTo(2));
         Assert.That(
             exception.Message,
-            Is.EqualTo("SyntaxError: int literal out of range: 99999999999999999999 on line 2"));
+            Is.EqualTo(
+                "SyntaxError: Exceeds the limit (4300) for integer string conversion: value has 4301 digits; "
+                + "use sys.set_int_max_str_digits() to increase the limit - Consider hexadecimal for huge "
+                + "integer literals to avoid decimal conversion limits. on line 2"));
+    }
+
+    [Test]
+    public void Compile_IntLiteralOf4300Digits_Compiles()
+    {
+        var digits = new string('9', 4300);
+
+        Assert.DoesNotThrow(() => ChowEngine.Compile("x = " + digits));
     }
 
     [Test]

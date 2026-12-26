@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
@@ -43,6 +44,11 @@ namespace Chow.Interpreter.Compilation
                     if (literalNode.Value is long intVal)
                     {
                         return new SourceValue(intVal);
+                    }
+
+                    if (literalNode.Value is BigInteger bigIntVal)
+                    {
+                        return new SourceValue(bigIntVal);
                     }
 
                     break;
@@ -193,25 +199,27 @@ namespace Chow.Interpreter.Compilation
                 case Operator.Multiply:
                     if (IsInt(left) && IsInt(right))
                     {
-                        return left.ToLong() == 0 || right.ToLong() == 0
-                            || BitLength(left.ToLong()) + BitLength(right.ToLong()) <= MaxIntBits;
+                        return IsZero(left) || IsZero(right)
+                            || BitLength(left) + BitLength(right) <= MaxIntBits;
                     }
 
                     if (IsInt(left) && right.DataType == DataType.Str)
                     {
-                        return IsRepeatAllowed(left.ToLong(), right.ToString());
+                        return IsRepeatAllowed(left, right.ToString());
                     }
 
                     if (IsInt(right) && left.DataType == DataType.Str)
                     {
-                        return IsRepeatAllowed(right.ToLong(), left.ToString());
+                        return IsRepeatAllowed(right, left.ToString());
                     }
 
                     return true;
                 case Operator.Exponentiate:
-                    if (IsInt(left) && IsInt(right) && left.ToLong() != 0 && right.ToLong() > 0)
+                    if (IsInt(left) && IsInt(right) && !IsZero(left) && right.ToBigInteger().Sign > 0)
                     {
-                        return BitLength(left.ToLong()) <= MaxIntBits / right.ToLong();
+                        // An exponent past 64 bits is past the limit whatever the base.
+                        return right.DataType != DataType.BigInt
+                            && BitLength(left) <= MaxIntBits / right.ToLong();
                     }
 
                     return true;
@@ -223,31 +231,43 @@ namespace Chow.Interpreter.Compilation
             }
         }
 
-        static bool IsRepeatAllowed(long count, string text)
+        static bool IsRepeatAllowed(SourceValue count, string text)
         {
             var length = CodePointCount(text);
-            return length == 0 || count >= 0 && count <= MaxStrLength / length;
+
+            if (length == 0)
+            {
+                return true;
+            }
+
+            // CPython reads the count as a C long, and treats one that doesn't fit as too many.
+            if (count.DataType == DataType.BigInt)
+            {
+                return false;
+            }
+
+            var repeats = count.ToLong();
+            return repeats >= 0 && repeats <= MaxStrLength / length;
         }
 
         // bool is a subclass of int in Python, so it counts as one here.
         static bool IsInt(SourceValue value)
         {
-            return value.DataType == DataType.Long || value.DataType == DataType.Bool;
+            return value.DataType == DataType.Long
+                || value.DataType == DataType.Bool
+                || value.DataType == DataType.BigInt;
+        }
+
+        // Asked of an int. One past 64 bits is never zero.
+        static bool IsZero(SourceValue value)
+        {
+            return value.DataType != DataType.BigInt && value.ToLong() == 0;
         }
 
         // _PyLong_NumBits: the bit length of |value|.
-        static int BitLength(long value)
+        static long BitLength(SourceValue value)
         {
-            var magnitude = value < 0 ? (ulong)(-(value + 1)) + 1 : (ulong)value;
-            var bits = 0;
-
-            while (magnitude != 0)
-            {
-                bits++;
-                magnitude >>= 1;
-            }
-
-            return bits;
+            return PythonInt.BitLength(value.ToBigInteger());
         }
 
         // CPython measures string length in code points, not UTF-16 units.

@@ -21,6 +21,12 @@ namespace Chow.SourceData
         Iterator,
         Set,
         FrozenSet,
-        BuiltIn
+        BuiltIn,
+
+        /// <summary>
+        /// An int too large for <see cref="Long"/>. A number that fits in 64 bits is always a
+        /// <see cref="Long"/>, so the two kinds never hold equal numbers.
+        /// </summary>
+        BigInt
     }
 }

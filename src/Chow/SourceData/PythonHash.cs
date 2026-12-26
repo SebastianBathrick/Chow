@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 namespace Chow.SourceData
@@ -44,6 +45,8 @@ namespace Chow.SourceData
                 case DataType.Bool:
                 case DataType.Long:
                     return HashLong(value.ToLong());
+                case DataType.BigInt:
+                    return HashBigInteger(ref value);
                 case DataType.Double:
                     return HashDouble(value.ToDouble());
                 case DataType.Str:
@@ -63,6 +66,16 @@ namespace Chow.SourceData
             var magnitude = value < 0 ? (ulong)(-(value + 1)) + 1 : (ulong)value;
             var reduced = (long)(magnitude % Modulus);
             return AvoidErrorMarker(value < 0 ? -reduced : reduced);
+        }
+
+        // long_hash again, for an int past 64 bits. Out of line and by reference so that Compute
+        // has no BigInteger local and makes no copy: see the remarks on PythonInt.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static long HashBigInteger(ref SourceValue bigInt)
+        {
+            var value = bigInt.ToBigInteger();
+            var reduced = (long)BigInteger.Remainder(BigInteger.Abs(value), Modulus);
+            return AvoidErrorMarker(value.Sign < 0 ? -reduced : reduced);
         }
 
         // _Py_HashDouble: the float's exact value mod (2^61 - 1), so equal ints and floats hash alike.

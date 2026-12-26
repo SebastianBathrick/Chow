@@ -4,7 +4,8 @@ namespace Chow.Tests.UnitTests;
 
 /// <summary>
 /// Expected values are CPython 3.11.0's hash() run with PYTHONHASHSEED=0 (64-bit). Strings are given
-/// as code points so this file stays ASCII.
+/// as code points so this file stays ASCII. The ints past 64 bits were hashed by CPython 3.11.0 on
+/// 2026-12-26, and are written as Python writes them.
 /// </summary>
 public class PythonHashTests
 {
@@ -44,6 +45,23 @@ public class PythonHashTests
         yield return new TestCaseData(-2305843009213693951L, 0L).SetName("Int_NegativeModulus");
     }
 
+    // Python: hash(value)
+    static IEnumerable<TestCaseData> BigIntCases()
+    {
+        yield return new TestCaseData("2**64", 8L).SetName("BigInt_TwoPow64");
+        yield return new TestCaseData("-(2**64)", -8L).SetName("BigInt_MinusTwoPow64");
+        yield return new TestCaseData("2**63", 4L).SetName("BigInt_OnePastLongMax");
+        yield return new TestCaseData("-(2**63) - 1", -5L).SetName("BigInt_OneBelowLongMin");
+        yield return new TestCaseData("2**64 + 1", 9L).SetName("BigInt_TwoPow64PlusOne");
+        yield return new TestCaseData("10**30", 465258685558744706L).SetName("BigInt_TenPow30");
+        yield return new TestCaseData("2**122 - 2", 2305843009213693950L).SetName("BigInt_ModulusSquaredMinusOne");
+        yield return new TestCaseData("(2**61 - 1) * 2**70", 0L).SetName("BigInt_MultipleOfModulus");
+        yield return new TestCaseData("(2**61 - 1) * 2**70 - 1", 2305843009213693950L).SetName("BigInt_MultipleOfModulusMinusOne");
+        yield return new TestCaseData("-((2**61 - 1) * 2**70) - 1", -2L).SetName("BigInt_HashesToMinusOne");
+        yield return new TestCaseData("-(2**200) - 1", -131073L).SetName("BigInt_NegativeLarge");
+        yield return new TestCaseData("3**200", 424410663027747676L).SetName("BigInt_ThreePow200");
+    }
+
     // Floats are given as their IEEE bits so every value is exact.
     static IEnumerable<TestCaseData> FloatCases()
     {
@@ -78,6 +96,24 @@ public class PythonHashTests
     public void Compute_Int_MatchesCPython(long value, long expected)
     {
         Assert.That(PythonHash.Compute(new SourceValue(value)), Is.EqualTo(expected));
+    }
+
+    [TestCaseSource(nameof(BigIntCases))]
+    public void Compute_IntPast64Bits_MatchesCPython(string value, long expected)
+    {
+        Assert.That(PythonHash.Compute(new SourceValue(PythonNotation.Int(value))), Is.EqualTo(expected));
+    }
+
+    // Python: hash(2.0**64) == hash(2**64), hash(-(2.0**100)) == hash(-(2**100)),
+    //         hash(1e30) == hash(1000000000000000019884624838656) -> True
+    [TestCase("2**64", 18446744073709551616.0)]
+    [TestCase("-(2**100)", -1267650600228229401496703205376.0)]
+    [TestCase("1000000000000000019884624838656", 1e30)]
+    public void Compute_IntPast64BitsAndEqualFloat_HashAlike(string value, double equalFloat)
+    {
+        Assert.That(
+            PythonHash.Compute(new SourceValue(PythonNotation.Int(value))),
+            Is.EqualTo(PythonHash.Compute(new SourceValue(equalFloat))));
     }
 
     [TestCaseSource(nameof(FloatCases))]

@@ -1,21 +1,4 @@
-﻿```
- .----------------.  .----------------.  .----------------.  .----------------. 
-| .--------------. || .--------------. || .--------------. || .--------------. |
-| |     _/\_/\   | || |  ____  ____  | || |     ____     | || | _____  _____ | |
-| |   .' ___  |  | || | |_   ||   _| | || |   .'    `.   | || ||_   _||_   _|| |
-| |  / .'   \_|  | || |   | |__| |   | || |  /  .--.  \  | || |  | | /\ | |  | |
-| |  | |         | || |   |  __  |   | || |  | |    | |  | || |  | |/  \| |  | |
-| |  \ `.___.'\  | || |  _| |  | |_  | || |  \  `--'  /  | || |  |   /\   |  | |
-| |   `._____.'  | || | |____||____| | || |   `.____.'   | || |  |__/  \__|  | |
-| |              | || |              | || |              | || |              | |
-| '--------------' || '--------------' || '--------------' || '--------------' |
- '----------------'  '----------------'  '----------------'  '----------------' 
---------------------------------------------------------------------------------
-                         LANGUAGE INTERPRETER FOR .NET     
---------------------------------------------------------------------------------
-```
-
-# Chow
+﻿# Chow
 A Python sublanguage interpreter written entirely in C# for embedding in .NET projects. It provides a sandboxed scripting environment featuring OOP, LEGB-enforced scope, closures, and more. Chow targets .NET Standard 2.0 and has no external dependencies.
 
 ## Use Cases
@@ -39,7 +22,7 @@ The following is a list of features already implemented in Chow.
 
 ### Data Types
 
-- int, float, bool, str, None
+- int (of any size, as in Python), float, bool, str, None
 - list, dict, set, frozenset, range
 - dict views (keys(), values()) and iterators
 - functions (first-class objects)
@@ -155,6 +138,25 @@ ChowEngine.Run("greeting = f'Hello, {name}!'", scope);
 ChowObject greeting = scope["greeting"];
 Console.WriteLine(greeting.ToString()); // Hello, world!
 ```
+
+**Work with ints of any size:**
+
+```csharp
+using System.Numerics;
+using Chow;
+
+var scope = new ChowScope();
+scope["n"] = BigInteger.Pow(10, 30);    // a BigInteger goes in as a Chow int
+
+ChowObject result = ChowEngine.Run("n * n + 1", scope);
+
+BigInteger big = result;                // any Chow int converts to a BigInteger
+Console.WriteLine(big);                 // 1000000000000000000000000000000000000000000000000000000000001
+
+long count = ChowEngine.Run("2 ** 40"); // an int that fits in 64 bits converts to a long
+```
+
+A Chow int grows as a Python int does and never wraps at 64 bits. Converting one that doesn't fit to a `long` raises `OverflowError: Python int too large to convert to C long`, so read a result that may be large as a `BigInteger`.
 
 **Expose a .NET delegate to Chow code:**
 

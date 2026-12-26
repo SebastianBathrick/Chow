@@ -109,6 +109,10 @@ namespace Chow.Interpreter.Compilation
                     return element.ToBool() ? "b1" : "b0";
                 case DataType.Long:
                     return "i" + element.ToLong().ToString(CultureInfo.InvariantCulture);
+                case DataType.BigInt:
+                    // Not SourceValue.ToString, which refuses an int of more than 4300 digits as
+                    // str() does. A folded constant can be one, and this is only a key.
+                    return "i" + element.ToBigInteger().ToString(CultureInfo.InvariantCulture);
                 case DataType.Double:
                     return "f" + BitConverter.DoubleToInt64Bits(element.ToDouble()).ToString(CultureInfo.InvariantCulture);
                 case DataType.Str:

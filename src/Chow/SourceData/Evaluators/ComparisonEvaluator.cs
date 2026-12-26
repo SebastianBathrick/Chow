@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
 using Chow.Interpreter.VM;
@@ -14,6 +15,8 @@ namespace Chow.SourceData
         // Python treats bool as a subtype of int; any float operand promotes the whole comparison to float.
         // A dense table indexed by (left, right) DataType, as ArithmeticEvaluator's are, so a lookup
         // is two array indexes. A null entry means the pair is neither numeric nor two strings.
+        // BigInt marks a pair that has an int past 64 bits in it, whatever the other number is:
+        // such a pair is compared exactly, and a float is not what it is converted to.
         static readonly DataType?[,] DataTypeConversionMap = ArithmeticEvaluator.BuildConversionMap(
             new[]
             {
@@ -26,6 +29,13 @@ namespace Chow.SourceData
                 (DataType.Long, DataType.Double, DataType.Double),
                 (DataType.Double, DataType.Long, DataType.Double),
                 (DataType.Double, DataType.Double, DataType.Double),
+                (DataType.BigInt, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Long, DataType.BigInt),
+                (DataType.Long, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Bool, DataType.BigInt),
+                (DataType.Bool, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Double, DataType.BigInt),
+                (DataType.Double, DataType.BigInt, DataType.BigInt),
                 (DataType.Str, DataType.Str, DataType.Str)
             });
 
@@ -99,6 +109,8 @@ namespace Chow.SourceData
                 case DataType.Double:
                     // Use relational operators instead of CompareTo so NaN comparisons stay false like Python.
                     return CompareDouble(l.ToDouble(), r.ToDouble(), op);
+                case DataType.BigInt:
+                    return TryCompareBigInteger(ref l, ref r, out var comparison) && CompareResult(comparison, op);
                 case DataType.Str:
                     // Python orders strings lexicographically by Unicode code point; ordinal compare matches that.
                     return CompareResult(string.CompareOrdinal(l.ToString(), r.ToString()), op);
@@ -183,6 +195,40 @@ namespace Chow.SourceData
             }
         }
 
+        /// <summary>
+        /// Compares a pair of numbers of which at least one is an int past 64 bits, exactly.
+        /// Converting that int to a float to compare it, as the smaller ints are, would round it
+        /// and would fail for an int past the float range, where Python answers every pair.
+        /// </summary>
+        /// <param name="l">The left number: a bool, an int of either size or a float.</param>
+        /// <param name="r">The right number, likewise.</param>
+        /// <param name="comparison">Less than zero, zero or more than zero, as l is to r.</param>
+        /// <returns>False when the pair has no order: one of the two is NaN.</returns>
+        /// <remarks>
+        /// Out of line so that no method that compares other kinds of value has a BigInteger
+        /// local: see the remarks on <see cref="PythonInt"/>.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static bool TryCompareBigInteger(ref SourceValue l, ref SourceValue r, out int comparison)
+        {
+            if (l.DataType == DataType.Double)
+            {
+                var left = l.ToDouble();
+                comparison = double.IsNaN(left) ? 0 : -PythonInt.Compare(r.ToBigInteger(), left);
+                return !double.IsNaN(left);
+            }
+
+            if (r.DataType == DataType.Double)
+            {
+                var right = r.ToDouble();
+                comparison = double.IsNaN(right) ? 0 : PythonInt.Compare(l.ToBigInteger(), right);
+                return !double.IsNaN(right);
+            }
+
+            comparison = l.ToBigInteger().CompareTo(r.ToBigInteger());
+            return true;
+        }
+
         static bool CompareResult(int comparison, Operator op)
         {
             switch (op)
@@ -213,6 +259,8 @@ namespace Chow.SourceData
                         return l.ToLong() == r.ToLong();
                     case DataType.Double:
                         return l.ToDouble() == r.ToDouble();
+                    case DataType.BigInt:
+                        return TryCompareBigInteger(ref l, ref r, out var comparison) && comparison == 0;
                     case DataType.Str:
                         return l.ToString() == r.ToString();
                 }
@@ -289,6 +337,10 @@ namespace Chow.SourceData
                 case DataType.Long:
                     // Primitives have no object identity in a SourceValue, so identity falls back to value.
                     return l.ToLong() == r.ToLong();
+                case DataType.BigInt:
+                    // By value too, so that `is` doesn't change its answer where an int outgrows
+                    // 64 bits. CPython compares the objects, which are distinct unless shared.
+                    return TryCompareBigInteger(ref l, ref r, out var order) && order == 0;
                 case DataType.Double:
                     // Bitwise so a NaN is itself and 0.0 is not -0.0.
                     return BitConverter.DoubleToInt64Bits(l.ToDouble())

@@ -25,6 +25,7 @@ public class LanguageFeatureTests
     [TestCaseSource(nameof(ExecuteComparisonOperatorCases))]
     [TestCaseSource(nameof(ExecuteEmptyWhitespaceOrNullCases))]
     [TestCaseSource(nameof(ExecuteArithmeticOperatorCases))]
+    [TestCaseSource(nameof(ExecuteBigIntegerCases))]
     public void Execute_ValidSourceCode_ReturnExpectedResult(CaseExecute caseExecute)
     {
         var returnValue = ChowEngine.Run(caseExecute.SourceCode);
@@ -91,6 +92,91 @@ public class LanguageFeatureTests
     public void Execute_InvalidDictViewOrKeyUse_ThrowsDataTypeException(string sourceCode)
     {
         Assert.Throws<DataTypeException>(() => ChowEngine.Run(sourceCode));
+    }
+
+    // Python: the same OverflowError and message.
+    [TestCase("float(10 ** 400)", "int too large to convert to float", 1)]
+    [TestCase("10 ** 400 * 1.5", "int too large to convert to float", 1)]
+    [TestCase("10 ** 400 + 1.5", "int too large to convert to float", 1)]
+    [TestCase("1.5 - 10 ** 400", "int too large to convert to float", 1)]
+    [TestCase("10 ** 400 / 3", "integer division result too large for a float", 1)]
+    [TestCase("(10 ** 400) ** 0.5", "int too large to convert to float", 1)]
+    [TestCase("'a' * 2 ** 64", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("2 ** 64 * 'a'", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("'' * 2 ** 64", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("'a' * -(2 ** 64)", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("[1] * 2 ** 64", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("[] * 2 ** 64", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("[1, 2, 3].pop(2 ** 64)", "Python int too large to convert to C ssize_t", 1)]
+    [TestCase("[1, 2, 3].insert(2 ** 64, 0)", "Python int too large to convert to C ssize_t", 1)]
+    [TestCase("x = 10.0 ** 308 * 10.0\nint(x)", "cannot convert float infinity to integer", 2)]
+    [TestCase("x = 10.0 ** 308 * 10.0\nround(x)", "cannot convert float infinity to integer", 2)]
+    public void Execute_IntTooLargeForItsUse_ThrowsOverflowErrorWithPythonMessage(
+        string sourceCode, string expectedMessage, int expectedLine)
+    {
+        var exception = Assert.Throws<OverflowErrorException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo($"OverflowError: {expectedMessage} on line {expectedLine}"));
+    }
+
+    // Python: the same IndexError and message. An index past 64 bits is not "out of range".
+    [TestCase("[1, 2, 3][2 ** 64]", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("[1, 2, 3][-(2 ** 64)]", "cannot fit 'int' into an index-sized integer", 1)]
+    [TestCase("a = [1, 2, 3]\na[2 ** 64] = 1", "cannot fit 'int' into an index-sized integer", 2)]
+    public void Execute_IntPast64BitsAsListIndex_ThrowsIndexErrorWithPythonMessage(
+        string sourceCode, string expectedMessage, int expectedLine)
+    {
+        var exception = Assert.Throws<IndexException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo($"IndexError: {expectedMessage} on line {expectedLine}"));
+    }
+
+    // Python: the same ValueError and message.
+    [TestCase("str(10 ** 4300)", "Exceeds the limit (4300) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit", 1)]
+    [TestCase("str(-(10 ** 4300))", "Exceeds the limit (4300) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit", 1)]
+    [TestCase("int('1' * 4301)", "Exceeds the limit (4300) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit", 1)]
+    [TestCase("x = 10.0 ** 308 * 10.0\nint(x - x)", "cannot convert float NaN to integer", 2)]
+    [TestCase("x = 10.0 ** 308 * 10.0\nround(x - x)", "cannot convert float NaN to integer", 2)]
+    [TestCase("int('99999999999999999999x')", "invalid literal for int() with base 10: '99999999999999999999x'", 1)]
+    public void Execute_IntThatCannotBeConverted_ThrowsValueErrorWithPythonMessage(
+        string sourceCode, string expectedMessage, int expectedLine)
+    {
+        var exception = Assert.Throws<ValueException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo($"ValueError: {expectedMessage} on line {expectedLine}"));
+    }
+
+    // Differ from CPython. See "Ints of any size" in docs/CPYTHON_DIFFERENCES.md: a Chow range
+    // holds 64-bit ints, where CPython's holds any.
+    [TestCase("range(2 ** 64)")]
+    [TestCase("range(0, 2 ** 64)")]
+    [TestCase("range(0, 10, 2 ** 64)")]
+    public void Execute_RangeOfIntPast64Bits_ThrowsOverflowError(string sourceCode)
+    {
+        var exception = Assert.Throws<OverflowErrorException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(
+            exception!.Message,
+            Is.EqualTo("OverflowError: Python int too large to convert to C ssize_t on line 1"));
+    }
+
+    // Differ from CPython, which has no limit and works on such a power until memory runs out.
+    [TestCase("2 ** (2 ** 64)")]
+    [TestCase("2 ** 2147483648")]
+    [TestCase("(2 ** 64) ** (2 ** 40)")]
+    public void Execute_PowerPastTheSizeLimit_ThrowsBareMemoryError(string sourceCode)
+    {
+        var exception = Assert.Throws<MemoryException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo("MemoryError on line 1"));
+    }
+
+    // Differs from CPython, where x + 0 is a separate object from an x past 64 bits, so `is`
+    // gives False. Chow compares ints by value at every size.
+    [Test]
+    public void Execute_IsBetweenEqualIntsPast64Bits_ComparesByValue()
+    {
+        Assert.That(ChowEngine.Run("x = 2 ** 64\ny = x + 0\nx is y"), Is.EqualTo((ChowObject)true));
     }
 
     [TestCaseSource(nameof(TypeErrorMessageCases))]
@@ -1428,6 +1514,690 @@ public class LanguageFeatureTests
         new(
             "-0.0",
             new(-0.0)
+        ),
+
+        #endregion
+    ];
+
+    // Ints of any size. Each expected value is what CPython 3.11.0 printed for the case when run as
+    // its own process with PYTHONHASHSEED=0 (2026-12-26). An int past 64 bits is compared as text,
+    // which is also how tests/Chow.Tests/UtilityPythonScripts/execute_cases_vs_python.py can check it.
+    static readonly IReadOnlyList<CaseExecute> ExecuteBigIntegerCases =
+    [
+        #region Growing Past 64 Bits
+
+        // One past the largest 64-bit int
+        new(
+            "str(9223372036854775807 + 1)",
+            new("9223372036854775808")
+        ),
+
+        // One below the smallest
+        new(
+            "str(-9223372036854775807 - 2)",
+            new("-9223372036854775809")
+        ),
+
+        new(
+            "str(9223372036854775807 * 9223372036854775807)",
+            new("85070591730234615847396907784232501249")
+        ),
+
+        new(
+            "str(2 ** 64)",
+            new("18446744073709551616")
+        ),
+
+        new(
+            "str(5 ** 30)",
+            new("931322574615478515625")
+        ),
+
+        new(
+            "str(2 ** 200)",
+            new("1606938044258990275541962092341162602522202993782792835301376")
+        ),
+
+        new(
+            "str((-2) ** 63)",
+            new("-9223372036854775808")
+        ),
+
+        // The smallest 64-bit int has no 64-bit negation
+        new(
+            "str(-(-9223372036854775807 - 1))",
+            new("9223372036854775808")
+        ),
+
+        new(
+            "str(abs(-9223372036854775807 - 1))",
+            new("9223372036854775808")
+        ),
+
+        new(
+            "str((-9223372036854775807 - 1) // -1)",
+            new("9223372036854775808")
+        ),
+
+        new(
+            "(-9223372036854775807 - 1) % -1",
+            new(0)
+        ),
+
+        // A result that fits in 64 bits again is an ordinary int
+        new(
+            "2 ** 64 - 2 ** 64 + 5",
+            new(5)
+        ),
+
+        new(
+            "2 ** 64 // 2 ** 62",
+            new(4)
+        ),
+
+        new(
+            "2 ** 64 % 1000",
+            new(616)
+        ),
+
+        new(
+            "2 ** 64 - 9223372036854775807 - 9223372036854775807",
+            new(2)
+        ),
+
+        // Assignment in a loop: 30!
+        new(
+            """
+            n = 1
+            i = 1
+            while i <= 30:
+                n = n * i
+                i = i + 1
+            str(n)
+            """,
+            new("265252859812191058636308480000000")
+        ),
+
+        // The 200th Fibonacci number
+        new(
+            """
+            a = 0
+            b = 1
+            for i in range(200):
+                t = a + b
+                a = b
+                b = t
+            str(a)
+            """,
+            new("280571172992510140037611932413038677189525")
+        ),
+
+        // Through a recursive function
+        new(
+            """
+            def factorial(n):
+                if n == 0:
+                    return 1
+                return n * factorial(n - 1)
+            str(factorial(25))
+            """,
+            new("15511210043330985984000000")
+        ),
+
+        // Grows and shrinks back
+        new(
+            """
+            x = 9223372036854775807
+            x = x + 1
+            x = x - 1
+            x == 9223372036854775807
+            """,
+            new(true)
+        ),
+
+        #endregion
+
+        #region Literals Past 64 Bits
+
+        new(
+            "str(99999999999999999999)",
+            new("99999999999999999999")
+        ),
+
+        new(
+            "str(-99999999999999999999)",
+            new("-99999999999999999999")
+        ),
+
+        // The smallest 64-bit int, written as the negation of a literal past 64 bits
+        new(
+            "str(-9223372036854775808)",
+            new("-9223372036854775808")
+        ),
+
+        new(
+            "-9223372036854775808 == -9223372036854775807 - 1",
+            new(true)
+        ),
+
+        new(
+            "99999999999999999999 == 99999999999999999998 + 1",
+            new(true)
+        ),
+
+        new(
+            "str([18446744073709551616, -18446744073709551616])",
+            new("[18446744073709551616, -18446744073709551616]")
+        ),
+
+        #endregion
+
+        #region Division, Modulo And Powers
+
+        new(
+            "str(2 ** 64 // 7)",
+            new("2635249153387078802")
+        ),
+
+        // Floor division rounds toward negative infinity
+        new(
+            "str(-(2 ** 64) // 7)",
+            new("-2635249153387078803")
+        ),
+
+        new(
+            "str(2 ** 64 // -7)",
+            new("-2635249153387078803")
+        ),
+
+        // The remainder takes the divisor's sign
+        new(
+            "2 ** 64 % -7",
+            new(-5)
+        ),
+
+        new(
+            "-(2 ** 64) % 7",
+            new(5)
+        ),
+
+        new(
+            "str(7 % -(2 ** 64))",
+            new("-18446744073709551609")
+        ),
+
+        new(
+            "7 // -(2 ** 64)",
+            new(-1)
+        ),
+
+        // True division of ints too large for a float
+        new(
+            "10 ** 400 / 10 ** 399",
+            new(10.0)
+        ),
+
+        new(
+            "1 / 10 ** 400",
+            new(0.0)
+        ),
+
+        new(
+            "2 ** 64 / 2 ** 10",
+            new(1.8014398509481984e+16)
+        ),
+
+        // Correctly rounded: the nearest float to the exact quotient
+        new(
+            "(2 ** 64 + 1) / 3 == 6148914691236517205.0",
+            new(true)
+        ),
+
+        new(
+            "(2 ** 64) ** 0.5",
+            new(4294967296.0)
+        ),
+
+        // A negative exponent gives a float
+        new(
+            "2 ** -(2 ** 64)",
+            new(0.0)
+        ),
+
+        new(
+            "(2 ** 64) ** 2 == 2 ** 128",
+            new(true)
+        ),
+
+        new(
+            "0 ** (2 ** 64)",
+            new(0)
+        ),
+
+        new(
+            "(-1) ** (2 ** 64 + 1)",
+            new(-1)
+        ),
+
+        new(
+            "str(2 ** 64 + True)",
+            new("18446744073709551617")
+        ),
+
+        new(
+            "2 ** 64 * 0",
+            new(0)
+        ),
+
+        // With a float operand the int is converted
+        new(
+            "2 ** 64 * 0.5 == 9223372036854775808.0",
+            new(true)
+        ),
+
+        #endregion
+
+        #region Comparison
+
+        new(
+            "2 ** 64 > 9223372036854775807",
+            new(true)
+        ),
+
+        new(
+            "-(2 ** 64) < -9223372036854775807 - 1",
+            new(true)
+        ),
+
+        new(
+            "2 ** 64 == 2 ** 64",
+            new(true)
+        ),
+
+        new(
+            "2 ** 64 != 2 ** 64 + 1",
+            new(true)
+        ),
+
+        new(
+            "2 ** 64 < 2 ** 65 < 2 ** 66",
+            new(true)
+        ),
+
+        // An int and a float compare by exact value
+        new(
+            "2 ** 64 == 18446744073709551616.0",
+            new(true)
+        ),
+
+        new(
+            "2 ** 64 + 1 == 18446744073709551616.0",
+            new(false)
+        ),
+
+        new(
+            "2 ** 64 + 1 > 18446744073709551616.0",
+            new(true)
+        ),
+
+        // An int past the float range still compares with a float
+        new(
+            "10 ** 400 > 1.5",
+            new(true)
+        ),
+
+        new(
+            "-(10 ** 400) < 1.5",
+            new(true)
+        ),
+
+        new(
+            "10 ** 400 == 1.5",
+            new(false)
+        ),
+
+        new(
+            "2 ** 64 == '18446744073709551616'",
+            new(false)
+        ),
+
+        new(
+            "min(2 ** 64, 3, 2 ** 65)",
+            new(3)
+        ),
+
+        new(
+            "str(max(2 ** 64, 3, 2 ** 65))",
+            new("36893488147419103232")
+        ),
+
+        new(
+            "2 ** 64 and 5",
+            new(5)
+        ),
+
+        new(
+            "str(0 or 2 ** 64)",
+            new("18446744073709551616")
+        ),
+
+        new(
+            "not 2 ** 64",
+            new(false)
+        ),
+
+        new(
+            "bool(-(2 ** 64))",
+            new(true)
+        ),
+
+        #endregion
+
+        #region Bitwise
+
+        new(
+            "2 ** 64 & 255",
+            new(0)
+        ),
+
+        new(
+            "(2 ** 64 + 5) & 7",
+            new(5)
+        ),
+
+        new(
+            "str(2 ** 64 | 1)",
+            new("18446744073709551617")
+        ),
+
+        // A negative int behaves as two's complement of any width
+        new(
+            "str(-(2 ** 64) | 1)",
+            new("-18446744073709551615")
+        ),
+
+        new(
+            "str(2 ** 64 ^ -1)",
+            new("-18446744073709551617")
+        ),
+
+        new(
+            "True & 2 ** 64",
+            new(0)
+        ),
+
+        #endregion
+
+        #region Conversions And Built-ins
+
+        new(
+            "str(int('18446744073709551616'))",
+            new("18446744073709551616")
+        ),
+
+        new(
+            "str(int(' -18446744073709551616 '))",
+            new("-18446744073709551616")
+        ),
+
+        new(
+            "int('9223372036854775807')",
+            new(9223372036854775807)
+        ),
+
+        // A float past 64 bits keeps its exact value
+        new(
+            "str(int(18446744073709551616.0))",
+            new("18446744073709551616")
+        ),
+
+        new(
+            "str(int(10.0 ** 30))",
+            new("1000000000000000019884624838656")
+        ),
+
+        new(
+            "str(int(-(10.0 ** 30)))",
+            new("-1000000000000000019884624838656")
+        ),
+
+        new(
+            "float(2 ** 64) == 18446744073709551616.0",
+            new(true)
+        ),
+
+        new(
+            "float(2 ** 53 + 1) == 9007199254740992.0",
+            new(true)
+        ),
+
+        new(
+            "str(2 ** 64) + '!'",
+            new("18446744073709551616!")
+        ),
+
+        new(
+            "f'{2 ** 64} and {-(2 ** 64)}'",
+            new("18446744073709551616 and -18446744073709551616")
+        ),
+
+        // The longest int that str() converts
+        new(
+            "len(str(10 ** 4299))",
+            new(4300)
+        ),
+
+        new(
+            "len(str(int('1' * 4300)))",
+            new(4300)
+        ),
+
+        new(
+            "str(abs(-(2 ** 64)))",
+            new("18446744073709551616")
+        ),
+
+        // round() of an int stays an int
+        new(
+            "round(9007199254740993)",
+            new(9007199254740993)
+        ),
+
+        new(
+            "round(1234, 2)",
+            new(1234)
+        ),
+
+        new(
+            "round(True)",
+            new(1)
+        ),
+
+        // Negative digits round half to even
+        new(
+            "round(1234, -2)",
+            new(1200)
+        ),
+
+        new(
+            "round(25, -1)",
+            new(20)
+        ),
+
+        new(
+            "round(35, -1)",
+            new(40)
+        ),
+
+        new(
+            "round(-25, -1)",
+            new(-20)
+        ),
+
+        new(
+            "round(1234, -30)",
+            new(0)
+        ),
+
+        new(
+            "str(round(2 ** 70, -3))",
+            new("1180591620717411303000")
+        ),
+
+        // A float past 64 bits rounds to an int past them
+        new(
+            "str(round(10.0 ** 30))",
+            new("1000000000000000019884624838656")
+        ),
+
+        new(
+            "str(round(-(10.0 ** 30)))",
+            new("-1000000000000000019884624838656")
+        ),
+
+        // 2.0 ** 63 is the first float that is one
+        new(
+            "str(round(2.0 ** 63))",
+            new("9223372036854775808")
+        ),
+
+        new(
+            "round(-(2.0 ** 63)) == -9223372036854775807 - 1",
+            new(true)
+        ),
+
+        new(
+            "round(2.0 ** 63) - 1",
+            new(9223372036854775807)
+        ),
+
+        new(
+            "round(1.5, 2 ** 64)",
+            new(1.5)
+        ),
+
+        // Rounding every digit away leaves zero
+        new(
+            "round(1.5, -(2 ** 64))",
+            new(0.0)
+        ),
+
+        // Infinity rounds to itself however many digits are rounded away
+        new(
+            """
+            x = 10.0 ** 308 * 10.0
+            round(x, -(2 ** 64)) == x
+            """,
+            new(true)
+        ),
+
+        // So does NaN, the one value that differs from itself
+        new(
+            """
+            x = 10.0 ** 308 * 10.0
+            y = round(x - x, -(2 ** 64))
+            y != y
+            """,
+            new(true)
+        ),
+
+        #endregion
+
+        #region Lists, Dicts And Sets
+
+        // A slice bound past 64 bits is clamped
+        new(
+            "str([1, 2, 3][2 ** 64:])",
+            new("[]")
+        ),
+
+        new(
+            "str([1, 2, 3][:2 ** 64])",
+            new("[1, 2, 3]")
+        ),
+
+        new(
+            "str([1, 2, 3][-(2 ** 64):])",
+            new("[1, 2, 3]")
+        ),
+
+        new(
+            "str([1, 2, 3][::2 ** 64])",
+            new("[1]")
+        ),
+
+        new(
+            "str([1, 2, 3][::-(2 ** 64)])",
+            new("[3]")
+        ),
+
+        // A step near the largest 32-bit int
+        new(
+            "str([1, 2, 3][1::2147483647])",
+            new("[2]")
+        ),
+
+        new(
+            "2 ** 64 in [1, 2 ** 64]",
+            new(true)
+        ),
+
+        new(
+            "[2 ** 64] == [18446744073709551616.0]",
+            new(true)
+        ),
+
+        // An int past 64 bits and the equal float are one key
+        new(
+            "{2 ** 64: 'a'}[18446744073709551616.0]",
+            new("a")
+        ),
+
+        new(
+            """
+            d = {2 ** 64: 1}
+            d[2 ** 64 + 0] = 2
+            d[18446744073709551616.0] = 3
+            str(d)
+            """,
+            new("{18446744073709551616: 3}")
+        ),
+
+        new(
+            "len({2 ** 64, 2.0 ** 64})",
+            new(1)
+        ),
+
+        new(
+            """
+            s = set()
+            s.add(2 ** 64)
+            s.add(2 ** 64 + 1)
+            s.add(18446744073709551616.0)
+            len(s)
+            """,
+            new(2)
+        ),
+
+        // Set order follows CPython's hash of an int of any size
+        new(
+            "str({2 ** 64, 1, 2 ** 65})",
+            new("{18446744073709551616, 1, 36893488147419103232}")
+        ),
+
+        new(
+            "str({18446744073709551616, 36893488147419103232, 3, 73786976294838206464})",
+            new("{18446744073709551616, 36893488147419103232, 73786976294838206464, 3}")
+        ),
+
+        new(
+            "str(set([10 ** 30, 2 ** 61 - 1, 2 ** 61, 7]))",
+            new("{2305843009213693951, 2305843009213693952, 1000000000000000000000000000000, 7}")
+        ),
+
+        new(
+            "str(frozenset([2 ** 64, 2 ** 64, 5]))",
+            new("frozenset({18446744073709551616, 5})")
         ),
 
         #endregion
@@ -3628,6 +4398,14 @@ public class LanguageFeatureTests
         yield return new TestCaseData("list(1, 2)", "list expected at most 1 argument, got 2");
         yield return new TestCaseData("dict(1, 2)", "dict expected at most 1 argument, got 2");
         yield return new TestCaseData("set(1, 2)", "set expected at most 1 argument, got 2");
+
+        // An int past 64 bits is an 'int' like any other.
+        yield return new TestCaseData("2 ** 64 + 'a'", "unsupported operand type(s) for +: 'int' and 'str'");
+        yield return new TestCaseData("2 ** 64 & 1.5", "unsupported operand type(s) for &: 'int' and 'float'");
+        yield return new TestCaseData("len(2 ** 64)", "object of type 'int' has no len()");
+        yield return new TestCaseData("(2 ** 64)()", "'int' object is not callable");
+        yield return new TestCaseData("for x in 2 ** 64:\n    pass", "'int' object is not iterable");
+        yield return new TestCaseData("round(5, 'a')", "'str' object cannot be interpreted as an integer");
         yield return new TestCaseData("frozenset(1, 2)", "frozenset expected at most 1 argument, got 2");
 
         // Differ from CPython, whose iter, int and str take more arguments, and which has no

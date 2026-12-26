@@ -7,7 +7,8 @@ namespace Chow.Tests.UnitTests;
 
 /// <summary>
 /// Expected values verified against Python 3.11 REPL (2026-06-05). The large-operand, minus-one
-/// and size-limit cases were verified against Python 3.11.0 on 2026-12-25.
+/// and size-limit cases were verified against Python 3.11.0 on 2026-12-25, and the cases with an
+/// int past 64 bits on 2026-12-26.
 /// </summary>
 public class ArithmeticEvaluatorTests
 {
@@ -390,18 +391,16 @@ public class ArithmeticEvaluatorTests
                     remainder += right;
                 }
 
-                // The low 64 bits of the quotient: what Chow keeps of a result that overflows.
-                // Only the smallest integer divided by -1 does.
-                var wrappedQuotient = unchecked((long)(ulong)(quotient & ulong.MaxValue));
-
                 Assert.That(
                     Evaluate(ArithmeticEvaluator.Mod, L(left), L(right)).ToLong(),
                     Is.EqualTo((long)remainder),
                     $"{left} % {right}");
 
-                Assert.That(
-                    Evaluate(ArithmeticEvaluator.EvaluateFloorDivision, L(left), L(right)).ToLong(),
-                    Is.EqualTo(wrappedQuotient),
+                // One quotient doesn't fit in 64 bits, the smallest integer divided by -1, and
+                // comes back as a bigger int.
+                AssertSameValue(
+                    Evaluate(ArithmeticEvaluator.EvaluateFloorDivision, L(left), L(right)),
+                    new SourceValue(quotient),
                     $"{left} // {right}");
             }
         }
@@ -460,16 +459,13 @@ public class ArithmeticEvaluatorTests
     }
 
     [Test]
-    public void FloorDivision_SmallestIntByMinusOne_Wraps()
+    public void FloorDivision_SmallestIntByMinusOne_ReturnsIntPast64Bits()
     {
-        // Python: (-9223372036854775807 - 1) // -1 -> 9223372036854775808. That is one past the
-        // largest 64-bit integer, so Chow wraps to the smallest, as it does on any overflow.
-        AssertResult(
-            ArithmeticEvaluator.EvaluateFloorDivision,
-            L(long.MinValue),
-            L(-1),
-            DataType.Long,
-            long.MinValue);
+        // Python: (-9223372036854775807 - 1) // -1 -> 9223372036854775808, one past the largest
+        // 64-bit integer.
+        var result = Evaluate(ArithmeticEvaluator.EvaluateFloorDivision, L(long.MinValue), L(-1));
+
+        AssertSameValue(result, Value("9223372036854775808"), "(-9223372036854775807 - 1) // -1");
     }
 
     [Test]
@@ -593,7 +589,247 @@ public class ArithmeticEvaluatorTests
 
     #endregion
 
+    #region Ints past 64 bits
+
+    // Python: left <op> right -> expected. Verified against Python 3.11.0 on 2026-12-26.
+    [TestCase("+", "9223372036854775807", "1", "9223372036854775808")]
+    [TestCase("+", "-9223372036854775808", "-1", "-9223372036854775809")]
+    [TestCase("+", "9223372036854775807", "9223372036854775807", "18446744073709551614")]
+    [TestCase("+", "-9223372036854775808", "-9223372036854775808", "-18446744073709551616")]
+    [TestCase("+", "2**64", "1", "18446744073709551617")]
+    [TestCase("+", "2**64", "-(2**64)", "0")]
+    [TestCase("+", "-(2**64)", "2**64 - 5", "-5")]
+    [TestCase("+", "2**64", "2**64", "36893488147419103232")]
+    [TestCase("+", "2**64", "True", "18446744073709551617")]
+    [TestCase("+", "True", "2**64", "18446744073709551617")]
+    [TestCase("+", "2**64", "1.5", "1.8446744073709552e+19")]
+    [TestCase("+", "1.5", "2**64", "1.8446744073709552e+19")]
+    [TestCase("-", "-9223372036854775808", "1", "-9223372036854775809")]
+    [TestCase("-", "9223372036854775807", "-1", "9223372036854775808")]
+    [TestCase("-", "0", "-9223372036854775808", "9223372036854775808")]
+    [TestCase("-", "-9223372036854775808", "9223372036854775807", "-18446744073709551615")]
+    [TestCase("-", "2**64", "1", "18446744073709551615")]
+    [TestCase("-", "1", "2**64", "-18446744073709551615")]
+    [TestCase("-", "2**64", "2**64", "0")]
+    [TestCase("-", "2**64", "2**64 - 7", "7")]
+    [TestCase("-", "2**64", "False", "18446744073709551616")]
+    [TestCase("-", "2**64", "0.5", "1.8446744073709552e+19")]
+    [TestCase("-", "0.5", "2**64", "-1.8446744073709552e+19")]
+    [TestCase("*", "9223372036854775807", "2", "18446744073709551614")]
+    [TestCase("*", "3037000499", "3037000499", "9223372030926249001")]
+    [TestCase("*", "3037000500", "3037000500", "9223372037000250000")]
+    [TestCase("*", "-3037000500", "3037000500", "-9223372037000250000")]
+    [TestCase("*", "4294967296", "2147483648", "9223372036854775808")]
+    [TestCase("*", "4294967296", "-2147483648", "-9223372036854775808")]
+    [TestCase("*", "-9223372036854775808", "-1", "9223372036854775808")]
+    [TestCase("*", "-1", "-9223372036854775808", "9223372036854775808")]
+    [TestCase("*", "2**32", "2**32", "18446744073709551616")]
+    [TestCase("*", "2**64", "2**64", "340282366920938463463374607431768211456")]
+    [TestCase("*", "2**64", "-1", "-18446744073709551616")]
+    [TestCase("*", "2**64", "0", "0")]
+    [TestCase("*", "2**64", "False", "0")]
+    [TestCase("*", "True", "2**64", "18446744073709551616")]
+    [TestCase("*", "2**64", "0.5", "9.223372036854776e+18")]
+    [TestCase("*", "0.5", "2**64", "9.223372036854776e+18")]
+    [TestCase("/", "2**64", "2**10", "1.8014398509481984e+16")]
+    [TestCase("/", "2**64 + 1", "3", "6.148914691236517e+18")]
+    [TestCase("/", "2**64", "-7", "-2.6352491533870787e+18")]
+    [TestCase("/", "10**400", "10**399", "10.0")]
+    [TestCase("/", "1", "10**400", "0.0")]
+    [TestCase("/", "-1", "10**400", "-0.0")]
+    [TestCase("/", "2**64", "0.5", "3.6893488147419103e+19")]
+    [TestCase("/", "1.5", "2**64", "8.131516293641283e-20")]
+    [TestCase("/", "2**64", "True", "1.8446744073709552e+19")]
+    [TestCase("//", "-9223372036854775808", "-1", "9223372036854775808")]
+    [TestCase("//", "2**64", "7", "2635249153387078802")]
+    [TestCase("//", "-(2**64)", "7", "-2635249153387078803")]
+    [TestCase("//", "2**64", "-7", "-2635249153387078803")]
+    [TestCase("//", "7", "-(2**64)", "-1")]
+    [TestCase("//", "-7", "2**64", "-1")]
+    [TestCase("//", "2**64", "2**64", "1")]
+    [TestCase("//", "2**70", "2**64 + 1", "63")]
+    [TestCase("//", "2**64", "2.5", "7.378697629483821e+18")]
+    [TestCase("%", "-9223372036854775808", "-1", "0")]
+    [TestCase("%", "2**64", "-7", "-5")]
+    [TestCase("%", "-(2**64)", "7", "5")]
+    [TestCase("%", "7", "-(2**64)", "-18446744073709551609")]
+    [TestCase("%", "-7", "2**64", "18446744073709551609")]
+    [TestCase("%", "2**64", "2**64", "0")]
+    [TestCase("%", "2**64 + 5", "2**64", "5")]
+    [TestCase("%", "2**64", "2.5", "1.0")]
+    [TestCase("**", "2", "62", "4611686018427387904")]
+    [TestCase("**", "2", "63", "9223372036854775808")]
+    [TestCase("**", "2", "64", "18446744073709551616")]
+    [TestCase("**", "-2", "63", "-9223372036854775808")]
+    [TestCase("**", "-2", "64", "18446744073709551616")]
+    [TestCase("**", "3", "39", "4052555153018976267")]
+    [TestCase("**", "3", "40", "12157665459056928801")]
+    [TestCase("**", "3", "41", "36472996377170786403")]
+    [TestCase("**", "7", "22", "3909821048582988049")]
+    [TestCase("**", "7", "23", "27368747340080916343")]
+    [TestCase("**", "10", "18", "1000000000000000000")]
+    [TestCase("**", "10", "19", "10000000000000000000")]
+    [TestCase("**", "-10", "19", "-10000000000000000000")]
+    [TestCase("**", "5", "30", "931322574615478515625")]
+    [TestCase("**", "2**64", "2", "340282366920938463463374607431768211456")]
+    [TestCase("**", "2**64", "0", "1")]
+    [TestCase("**", "0", "2**64", "0")]
+    [TestCase("**", "1", "2**64", "1")]
+    [TestCase("**", "-1", "2**64", "1")]
+    [TestCase("**", "-1", "2**64 + 1", "-1")]
+    [TestCase("**", "True", "2**64", "1")]
+    [TestCase("**", "2**64", "-1", "5.421010862427522e-20")]
+    [TestCase("**", "2**64", "0.5", "4294967296.0")]
+    [TestCase("**", "2", "-(2**64)", "0.0")]
+    public void Operator_OperandOrResultPast64Bits_MatchesPython(string op, string left, string right, string expected)
+    {
+        var result = Evaluate(BinaryOperators[op], Value(left), Value(right));
+
+        AssertSameValue(result, Value(expected), $"{left} {op} {right}");
+    }
+
+    // Python: left <op> right -> OverflowError with this message
+    [TestCase("*", "10**400", "1.0", "int too large to convert to float")]
+    [TestCase("+", "10**400", "1.5", "int too large to convert to float")]
+    [TestCase("-", "1.5", "10**400", "int too large to convert to float")]
+    [TestCase("/", "10**400", "1.5", "int too large to convert to float")]
+    [TestCase("//", "10**400", "1.5", "int too large to convert to float")]
+    [TestCase("%", "10**400", "1.5", "int too large to convert to float")]
+    [TestCase("**", "10**400", "0.5", "int too large to convert to float")]
+    [TestCase("**", "10**400", "-1", "int too large to convert to float")]
+    [TestCase("/", "10**400", "3", "integer division result too large for a float")]
+    [TestCase("/", "2**1024", "1", "integer division result too large for a float")]
+    [TestCase("*", "'a'", "2**64", "cannot fit 'int' into an index-sized integer")]
+    [TestCase("*", "2**64", "'a'", "cannot fit 'int' into an index-sized integer")]
+    [TestCase("*", "'a'", "-(2**64)", "cannot fit 'int' into an index-sized integer")]
+    [TestCase("*", "''", "2**64", "cannot fit 'int' into an index-sized integer")]
+    public void Operator_IntTooLargeForItsUse_RaisesOverflowError(string op, string left, string right, string expectedMessage)
+    {
+        var exception = Assert.Throws<OverflowErrorException>(
+            () => Evaluate(BinaryOperators[op], Value(left), Value(right)));
+
+        Assert.That(exception!.Message, Is.EqualTo("OverflowError: " + expectedMessage));
+    }
+
+    [Test]
+    public void Multiplication_ListByIntPast64Bits_RaisesOverflowError()
+    {
+        // Python: [1] * 2**64, 2**64 * [1], [1] * -(2**64) and [] * 2**64
+        //         -> OverflowError: cannot fit 'int' into an index-sized integer
+        var count = Value("2**64");
+        var negativeCount = Value("-(2**64)");
+
+        Assert.Throws<OverflowErrorException>(() => Evaluate(ArithmeticEvaluator.Multiply, List(L(1)), count));
+        Assert.Throws<OverflowErrorException>(() => Evaluate(ArithmeticEvaluator.Multiply, count, List(L(1))));
+        Assert.Throws<OverflowErrorException>(() => Evaluate(ArithmeticEvaluator.Multiply, List(L(1)), negativeCount));
+        Assert.Throws<OverflowErrorException>(() => Evaluate(ArithmeticEvaluator.Multiply, List(), count));
+    }
+
+    // Python: 2**64 / 0, 2**64 // 0 and 2**64 % 0 -> ZeroDivisionError, and the same by 0.0
+    [TestCase("/")]
+    [TestCase("//")]
+    [TestCase("%")]
+    public void Operator_IntPast64BitsByZero_RaisesZeroDivisionError(string op)
+    {
+        Assert.Throws<ZeroDivisionException>(() => Evaluate(BinaryOperators[op], Value("2**64"), L(0)));
+        Assert.Throws<ZeroDivisionException>(() => Evaluate(BinaryOperators[op], Value("2**64"), D(0.0)));
+    }
+
+    // Python: 2**64 + 'a', 'a' - 2**64, 2**64 / None -> TypeError naming 'int'
+    [Test]
+    public void Operator_IntPast64BitsWithNonNumber_RaisesTypeErrorNamingInt()
+    {
+        AssertTypeError(() => Evaluate(ArithmeticEvaluator.Add, Value("2**64"), S("a")), "+", "int", "str");
+        AssertTypeError(() => Evaluate(ArithmeticEvaluator.Subtract, S("a"), Value("2**64")), "-", "str", "int");
+        AssertTypeError(
+            () => Evaluate(ArithmeticEvaluator.Divide, Value("2**64"), SourceValue.None),
+            "/",
+            "int",
+            "NoneType");
+    }
+
+    // Python: -operand -> expected
+    [TestCase("0", "0")]
+    [TestCase("True", "-1")]
+    [TestCase("9223372036854775807", "-9223372036854775807")]
+    [TestCase("-9223372036854775808", "9223372036854775808")]
+    [TestCase("9223372036854775808", "-9223372036854775808")]
+    [TestCase("2**64", "-18446744073709551616")]
+    [TestCase("-(2**64)", "18446744073709551616")]
+    public void Negation_Int_ReturnsIntOfEitherSize(string operand, string expected)
+    {
+        var result = Evaluate(ArithmeticEvaluator.EvaluateNegation, Value(operand));
+
+        AssertSameValue(result, Value(expected), $"-({operand})");
+    }
+
+    [Test]
+    public void AdditionSubtractionAndMultiplication_EveryEdgeValuePair_MatchUnboundedIntegers()
+    {
+        // The square root of the 64-bit range sits between 3037000499 and 3037000500.
+        long[] edgeValues =
+        [
+            long.MinValue, long.MinValue + 1, -(1L << 62) - 1, -(1L << 62), -3037000500, -3037000499, -(1L << 32),
+            -(1L << 31), -7, -2, -1, 0, 1, 2, 7, (1L << 31) - 1, 1L << 31, 1L << 32, 3037000499, 3037000500,
+            1L << 62, (1L << 62) + 1, long.MaxValue - 1, long.MaxValue
+        ];
+
+        foreach (var left in edgeValues)
+        {
+            foreach (var right in edgeValues)
+            {
+                AssertSameValue(
+                    Evaluate(ArithmeticEvaluator.Add, L(left), L(right)),
+                    new SourceValue((BigInteger)left + right),
+                    $"{left} + {right}");
+
+                AssertSameValue(
+                    Evaluate(ArithmeticEvaluator.Subtract, L(left), L(right)),
+                    new SourceValue((BigInteger)left - right),
+                    $"{left} - {right}");
+
+                AssertSameValue(
+                    Evaluate(ArithmeticEvaluator.Multiply, L(left), L(right)),
+                    new SourceValue((BigInteger)left * right),
+                    $"{left} * {right}");
+            }
+        }
+    }
+
+    // Chow's own limit: a power that could need more than 2**31 - 1 bits is refused before it is
+    // built. CPython has no limit and works on one until memory runs out, so these were not run.
+    [TestCase("2", "2**31")]
+    [TestCase("2", "2**64")]
+    [TestCase("2**64", "2**40")]
+    public void Exponentiation_ResultPastTheSizeLimit_RaisesMemoryError(string left, string right)
+    {
+        Assert.Throws<MemoryException>(() => Evaluate(ArithmeticEvaluator.Pow, Value(left), Value(right)));
+    }
+
+    #endregion
+
     #region Helpers
+
+    static readonly Dictionary<string, EvaluateBinary> BinaryOperators = new()
+    {
+        ["+"] = ArithmeticEvaluator.Add,
+        ["-"] = ArithmeticEvaluator.Subtract,
+        ["*"] = ArithmeticEvaluator.Multiply,
+        ["/"] = ArithmeticEvaluator.Divide,
+        ["//"] = ArithmeticEvaluator.EvaluateFloorDivision,
+        ["%"] = ArithmeticEvaluator.Mod,
+        ["**"] = ArithmeticEvaluator.Pow
+    };
+
+    static SourceValue Value(string text) => PythonNotation.Value(text);
+
+    // The same kind of value with the same contents: an int of the same size, a float with the
+    // same bits (so 0.0 is not -0.0), the same bool or the same string.
+    static void AssertSameValue(SourceValue actual, SourceValue expected, string what)
+    {
+        Assert.That(actual.DataType, Is.EqualTo(expected.DataType), what);
+        Assert.That(actual.Equals(expected), Is.True, $"{what}: expected {expected}, but was {actual}");
+    }
 
     static SourceValue L(long value) => new SourceValue(value);
 

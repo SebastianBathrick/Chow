@@ -50,6 +50,13 @@ namespace Chow.StandardLibrary.BuiltIns
 
         static long RequireRangeInt(SourceValue arg)
         {
+            // CPython's range holds ints of any size. Chow's holds 64-bit ones, and refuses a
+            // larger one with the error CPython gives when asked how long such a range is.
+            if (arg.DataType == DataType.BigInt)
+            {
+                throw new OverflowErrorException(PythonInt.SizeError);
+            }
+
             if (arg.DataType != DataType.Long)
             {
                 throw new DataTypeException(

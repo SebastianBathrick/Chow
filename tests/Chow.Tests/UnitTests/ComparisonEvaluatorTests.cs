@@ -5,7 +5,8 @@ using Chow.SourceData;
 namespace Chow.Tests.UnitTests;
 
 /// <summary>
-/// Expected values verified against Python 3.11.0 subprocess (2026-06-05).
+/// Expected values verified against Python 3.11.0 subprocess (2026-06-05), and the cases with an
+/// int past 64 bits against Python 3.11.0 on 2026-12-26.
 /// </summary>
 public class ComparisonEvaluatorTests
 {
@@ -347,6 +348,109 @@ public class ComparisonEvaluatorTests
             ">=",
             "NoneType",
             "int");
+    }
+
+    #endregion
+
+    #region Ints past 64 bits
+
+    // Python: (left > right) - (left < right), with 2 for a pair that has no order because one side
+    // is NaN. Verified against Python 3.11.0 on 2026-12-26, where no pair raises: an int too large
+    // for a float still compares with one.
+    [TestCase("2**64", "2**64", 0)]
+    [TestCase("2**64", "2**64 + 1", -1)]
+    [TestCase("2**64 + 1", "2**64", 1)]
+    [TestCase("2**64", "5", 1)]
+    [TestCase("5", "2**64", -1)]
+    [TestCase("-(2**64)", "5", -1)]
+    [TestCase("5", "-(2**64)", 1)]
+    [TestCase("-(2**64)", "-(2**64) - 1", 1)]
+    [TestCase("2**64", "9223372036854775807", 1)]
+    [TestCase("-(2**64)", "-9223372036854775808", -1)]
+    [TestCase("9223372036854775808", "9223372036854775807", 1)]
+    [TestCase("2**64", "True", 1)]
+    [TestCase("False", "2**64", -1)]
+    [TestCase("2**64", "1.8446744073709552e+19", 0)]
+    [TestCase("1.8446744073709552e+19", "2**64", 0)]
+    [TestCase("2**64 + 1", "1.8446744073709552e+19", 1)]
+    [TestCase("1.8446744073709552e+19", "2**64 + 1", -1)]
+    [TestCase("2**64 - 1", "1.8446744073709552e+19", -1)]
+    [TestCase("10**30", "1e+30", -1)]
+    [TestCase("1e+30", "10**30", 1)]
+    [TestCase("1000000000000000019884624838656", "1e+30", 0)]
+    [TestCase("2**64", "0.5", 1)]
+    [TestCase("-(2**64)", "-0.5", -1)]
+    [TestCase("10**400", "1.5", 1)]
+    [TestCase("1.5", "10**400", -1)]
+    [TestCase("-(10**400)", "1.5", -1)]
+    [TestCase("10**400", "1.7976931348623157e+308", 1)]
+    [TestCase("10**400", "inf", -1)]
+    [TestCase("inf", "10**400", 1)]
+    [TestCase("10**400", "-inf", 1)]
+    [TestCase("-(10**400)", "-inf", 1)]
+    [TestCase("-(10**400)", "inf", -1)]
+    [TestCase("10**400", "nan", 2)]
+    [TestCase("nan", "10**400", 2)]
+    [TestCase("2**64", "nan", 2)]
+    public void Comparison_IntPast64Bits_IsExact(string left, string right, int order)
+    {
+        var l = PythonNotation.Value(left);
+        var r = PythonNotation.Value(right);
+
+        AssertBoolResult(ComparisonEvaluator.EvaluateLess, l, r, order == -1);
+        AssertBoolResult(ComparisonEvaluator.EvaluateLessEqual, l, r, order == -1 || order == 0);
+        AssertBoolResult(ComparisonEvaluator.EvaluateGreater, l, r, order == 1);
+        AssertBoolResult(ComparisonEvaluator.EvaluateGreaterEqual, l, r, order == 1 || order == 0);
+        AssertBoolResult(ComparisonEvaluator.EvaluateEqual, l, r, order == 0);
+        AssertBoolResult(ComparisonEvaluator.EvaluateNotEqual, l, r, order != 0);
+    }
+
+    [Test]
+    public void Equality_IntPast64BitsWithAnotherType_ReturnsFalse()
+    {
+        // Python: 2**64 == 'a' -> False, 2**64 != 'a' -> True, 2**64 == None -> False
+        var value = PythonNotation.Value("2**64");
+
+        AssertBoolResult(ComparisonEvaluator.EvaluateEqual, value, S("a"), false);
+        AssertBoolResult(ComparisonEvaluator.EvaluateNotEqual, value, S("a"), true);
+        AssertBoolResult(ComparisonEvaluator.EvaluateEqual, value, SourceValue.None, false);
+    }
+
+    [Test]
+    public void Equality_ListsOfEqualIntAndFloatPast64Bits_ReturnsTrue()
+    {
+        // Python: [2**64] == [18446744073709551616.0] -> True
+        AssertBoolResult(
+            ComparisonEvaluator.EvaluateEqual,
+            List(PythonNotation.Value("2**64")),
+            List(D(18446744073709551616.0)),
+            true);
+    }
+
+    [Test]
+    public void Ordering_IntPast64BitsWithStr_RaisesTypeError()
+    {
+        // Python: 2**64 < 'a' -> TypeError
+        AssertTypeError(
+            () => Evaluate(ComparisonEvaluator.EvaluateLess, PythonNotation.Value("2**64"), S("a")),
+            "<",
+            "int",
+            "str");
+    }
+
+    [Test]
+    public void Identity_EqualIntsPast64Bits_IsByValue()
+    {
+        // Chow's own: `is` compares ints by value at every size. In CPython, 2**64 is 2**64 + 0 is
+        // False, because the two are separate objects.
+        var value = PythonNotation.Value("2**64");
+        var same = PythonNotation.Value("2**63 * 2");
+        var other = PythonNotation.Value("2**64 + 1");
+
+        AssertBoolResult(ComparisonEvaluator.EvaluateIs, value, same, true);
+        AssertBoolResult(ComparisonEvaluator.EvaluateIsNot, value, same, false);
+        AssertBoolResult(ComparisonEvaluator.EvaluateIs, value, other, false);
+        AssertBoolResult(ComparisonEvaluator.EvaluateIs, value, D(18446744073709551616.0), false);
     }
 
     #endregion

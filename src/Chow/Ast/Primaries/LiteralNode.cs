@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 namespace Chow.Syntax
 {
@@ -15,7 +16,10 @@ namespace Chow.Syntax
                 case null:
                     Type = LiteralNodeType.None;
                     break;
+                // An int literal is boxed as a long when it fits in one, and as a BigInteger
+                // when it doesn't.
                 case long _:
+                case BigInteger _:
                     Type = LiteralNodeType.Integer;
                     break;
                 case double _:

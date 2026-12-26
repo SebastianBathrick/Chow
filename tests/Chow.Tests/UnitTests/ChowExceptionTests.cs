@@ -1,3 +1,4 @@
+using System.Numerics;
 using Chow;
 using Chow.Interpreter.Exceptions;
 
@@ -141,6 +142,13 @@ public class ChowExceptionTests
     [TestCase("[1].insert(\"a\", 2)", typeof(DataTypeException))]
     [TestCase("\"a\" * 9223372036854775807", typeof(MemoryException))]
     [TestCase("[1] * 9223372036854775807", typeof(MemoryException))]
+    [TestCase("2 ** (2 ** 64)", typeof(MemoryException))]
+    [TestCase("float(10 ** 400)", typeof(OverflowErrorException))]
+    [TestCase("\"a\" * 2 ** 64", typeof(OverflowErrorException))]
+    [TestCase("range(2 ** 64)", typeof(OverflowErrorException))]
+    [TestCase("[1].pop(2 ** 64)", typeof(OverflowErrorException))]
+    [TestCase("[1][2 ** 64]", typeof(IndexException))]
+    [TestCase("str(10 ** 4300)", typeof(ValueException))]
     public void Run_ScriptError_ThrowsChowError(string sourceCode, Type expectedType)
     {
         var exception = Assert.Catch<RuntimeException>(() => ChowEngine.Run(sourceCode));
@@ -158,14 +166,31 @@ public class ChowExceptionTests
         Assert.That(exception!.Message, Is.EqualTo("MemoryError on line 1"));
     }
 
-    // These reached the host as a .NET OverflowException. Python: 0, and 9223372036854775808 for
-    // the other two, which is one past the largest 64-bit integer and so wraps to the smallest.
-    [TestCase("(-9223372036854775807 - 1) % -1", 0L)]
-    [TestCase("(-9223372036854775807 - 1) // -1", long.MinValue)]
-    [TestCase("abs(-9223372036854775807 - 1)", long.MinValue)]
-    public void Run_SmallestIntAtOverflowEdge_ReturnsValue(string sourceCode, long expected)
+    [Test]
+    public void Run_IntTooLargeForAFloat_ThrowsOverflowErrorWithPythonMessage()
     {
-        Assert.That(ChowEngine.Run(sourceCode), Is.EqualTo((ChowObject)expected));
+        var exception = Assert.Catch<RuntimeException>(() => ChowEngine.Run("x = 1\ny = 10 ** 400 * 1.5"));
+
+        // Python: OverflowError: int too large to convert to float
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception, Is.InstanceOf<OverflowErrorException>());
+            Assert.That(exception!.ErrorName, Is.EqualTo("OverflowError"));
+            Assert.That(exception.LineNumber, Is.EqualTo(2));
+            Assert.That(
+                exception.Message,
+                Is.EqualTo("OverflowError: int too large to convert to float on line 2"));
+        });
+    }
+
+    // These reached the host as a .NET OverflowException. Python: 0, and 9223372036854775808 for
+    // the other two, which is one past the largest 64-bit integer.
+    [TestCase("(-9223372036854775807 - 1) % -1", "0")]
+    [TestCase("(-9223372036854775807 - 1) // -1", "9223372036854775808")]
+    [TestCase("abs(-9223372036854775807 - 1)", "9223372036854775808")]
+    public void Run_SmallestIntAtOverflowEdge_ReturnsValue(string sourceCode, string expected)
+    {
+        Assert.That(ChowEngine.Run(sourceCode), Is.EqualTo((ChowObject)BigInteger.Parse(expected)));
     }
 
     [Test]

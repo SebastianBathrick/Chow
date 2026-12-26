@@ -652,9 +652,6 @@ namespace Chow.Interpreter.VM
                 case DataType.Dict:
                     target.ToISourceObject().SetItem(index, value);
                     break;
-                case DataType.List when index.DataType != DataType.Long:
-                    throw new DataTypeException(
-                        $"list indices must be integers, not {DataTypeNames.GetTypeName(index)}");
                 case DataType.List:
                     target.ToISourceObject().SetItem(index, value);
                     break;
@@ -685,9 +682,6 @@ namespace Chow.Interpreter.VM
                     }
 
                     break;
-                case DataType.List when index.DataType != DataType.Long:
-                    throw new DataTypeException(
-                        $"list indices must be integers, not {DataTypeNames.GetTypeName(index)}");
                 case DataType.List:
                     _valStack.Push(target.ToISourceObject().GetItem(index));
                     break;

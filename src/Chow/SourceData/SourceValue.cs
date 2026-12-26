@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -85,6 +86,7 @@ namespace Chow.SourceData
                 case DataType.Set:
                 case DataType.FrozenSet:
                 case DataType.BuiltIn:
+                case DataType.BigInt:
                 case DataType.Str:
                 case DataType.None:
                 case DataType.Long:
@@ -98,6 +100,19 @@ namespace Chow.SourceData
         }
 
         internal SourceValue(long value) : this(DataType.Long, longVal: value) {}
+
+        /// <summary>
+        /// An int of any size. A number that fits in 64 bits becomes a <see cref="DataType.Long"/>,
+        /// so a <see cref="DataType.BigInt"/> never holds one. That is what lets everything that
+        /// reads a Long go on working for every number that fits one, and it means the two kinds
+        /// never hold equal numbers. Nothing else creates a BigInt.
+        /// </summary>
+        internal SourceValue(BigInteger value)
+        {
+            this = value >= long.MinValue && value <= long.MaxValue
+                ? new SourceValue((long)value)
+                : new SourceValue(DataType.BigInt, objVal: value);
+        }
 
         internal SourceValue(double val) : this(DataType.Double, doubleVal: val) {}
 
@@ -130,6 +145,9 @@ namespace Chow.SourceData
                     break;
                 case int intValue:
                     this = new SourceValue(intValue);
+                    break;
+                case BigInteger bigValue:
+                    this = new SourceValue(bigValue);
                     break;
                 case double doubleValue:
                     this = new SourceValue(doubleValue);
@@ -176,6 +194,9 @@ namespace Chow.SourceData
                 case DataType.Long:
                     return _long != LongToBoolFalse;
 
+                case DataType.BigInt:
+                    return BigIntToBool;
+
                 case DataType.Double:
                     return Math.Abs(_dbl - DoubleToBoolFalse) > TOLERANCE;
 
@@ -219,10 +240,60 @@ namespace Chow.SourceData
                 case DataType.Str:
                     return StringToLong();
 
+                case DataType.BigInt:
+                    // Raised rather than wrapped, so a caller that needs 64 bits and was never
+                    // taught about bigger ints fails with a Python error.
+                    throw new OverflowErrorException(PythonInt.LongError);
+
                 default:
                     throw new DataTypeException(GetConversionErrorMessage(this, DataType.Long));
             }
 
+        }
+
+        /// <summary>The number a bool or an int of either size holds.</summary>
+        internal BigInteger ToBigInteger()
+        {
+            switch (DataType)
+            {
+                case DataType.Bool:
+                    return LongToBoolValue ? BoolTrueToLong : BoolFalseToLong;
+
+                case DataType.Long:
+                    return _long;
+
+                case DataType.BigInt:
+                    return (BigInteger)_obj;
+
+                default:
+                    throw new DataTypeException(GetConversionErrorMessage(this, DataType.Long));
+            }
+        }
+
+        /// <summary>
+        /// (Python: <c>int(x)</c>) This value as an int of whichever size holds it: a float
+        /// loses its fraction, and a string is read as decimal digits.
+        /// </summary>
+        internal SourceValue ToInteger()
+        {
+            switch (DataType)
+            {
+                case DataType.Bool:
+                    return new SourceValue(LongToBoolValue ? BoolTrueToLong : BoolFalseToLong);
+
+                case DataType.Long:
+                case DataType.BigInt:
+                    return this;
+
+                case DataType.Double:
+                    return PythonInt.FromDouble(_dbl);
+
+                case DataType.Str:
+                    return PythonInt.Parse((string)_obj);
+
+                default:
+                    throw new DataTypeException(GetConversionErrorMessage(this, DataType.Long));
+            }
         }
 
         internal double ToDouble()
@@ -237,6 +308,9 @@ namespace Chow.SourceData
 
                 case DataType.Double:
                     return _dbl;
+
+                case DataType.BigInt:
+                    return BigIntToDouble();
 
                 case DataType.Str:
                     return StringToDouble();
@@ -309,8 +383,16 @@ namespace Chow.SourceData
                 case DataType.Long:
                     return _long.ToString(CultureInfo.InvariantCulture);
 
+                case DataType.BigInt:
+                    return BigIntToString();
+
                 case DataType.Double:
                     return FloatToString();
+
+                // Its own case because this is the conversion string concatenation and
+                // f-strings make most, and the default case is a test further away.
+                case DataType.Str:
+                    return (string)_obj;
 
                 default:
                     return _obj.ToString();
@@ -331,6 +413,7 @@ namespace Chow.SourceData
                 case DataType.None:
                 case DataType.Bool:
                 case DataType.Long:
+                case DataType.BigInt:
                 case DataType.Double:
                     return ToString();
 
@@ -381,10 +464,9 @@ namespace Chow.SourceData
                 throw new InvalidOperationException("Expected string value for long conversion");
             }
 
-            return long.TryParse(
-                strValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLong) 
-                ? parsedLong : throw new ValueException($"invalid literal for int() with base 10: '{strValue}'");
-
+            // Read by the one parser there is for ints, so that a number too large for 64 bits is
+            // reported as that and not as something that isn't a number.
+            return PythonInt.Parse(strValue).ToLong();
         }
 
         double StringToDouble()
@@ -398,6 +480,20 @@ namespace Chow.SourceData
                 strValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDouble) 
                 ? parsedDouble : throw new ValueException($"could not convert string to float: '{strValue}'");
 
+        }
+
+        // The conversions of an int past 64 bits. Out of line so that ToDouble and ToString have
+        // no BigInteger local: see the remarks on PythonInt.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        double BigIntToDouble()
+        {
+            return PythonInt.ToDouble((BigInteger)_obj);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        string BigIntToString()
+        {
+            return PythonInt.Format((BigInteger)_obj);
         }
 
         string FloatToString()
@@ -440,6 +536,9 @@ namespace Chow.SourceData
         const int StringLengthToBool = 0;
         const bool NoneToBool = false;
         const bool ObjectToBool = true;
+
+        // A BigInt is never zero: zero fits in 64 bits, so it is a Long.
+        const bool BigIntToBool = true;
 
         // ToLong source representations (bool -> long)
         const long BoolFalseToLong = 0L;
@@ -493,6 +592,16 @@ namespace Chow.SourceData
             return value.ToLong();
         }
 
+        public static implicit operator SourceValue(BigInteger value)
+        {
+            return new SourceValue(value);
+        }
+
+        public static implicit operator BigInteger(SourceValue value)
+        {
+            return value.ToBigInteger();
+        }
+
         public static implicit operator SourceValue(double value)
         {
             return new SourceValue(value);
@@ -517,17 +626,24 @@ namespace Chow.SourceData
 
         // Add, Subtract, Multiply and the comparisons answer int-with-int and float-with-float here,
         // inline in the instruction loop, which skips the evaluator's table lookup and conversions.
-        // Every other pairing goes to the evaluator. Each of these branches must give exactly what
-        // its evaluator gives for the same operands; OperatorFastPathTests checks that they do.
+        // Every other pairing goes to the evaluator, and so does a pair of ints whose result
+        // doesn't fit in 64 bits: the evaluator works that one out again as a bigger int. Each of
+        // these branches must give exactly what its evaluator gives for the same operands;
+        // OperatorFastPathTests checks that they do.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static SourceValue Add(SourceValue r, SourceValue l)
         {
             if (l.DataType == DataType.Long && r.DataType == DataType.Long)
             {
-                return new SourceValue(l._long + r._long);
-            }
+                var sum = unchecked(l._long + r._long);
 
-            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+                // The sum fits unless both operands have the sign it lacks.
+                if (((l._long ^ sum) & (r._long ^ sum)) >= 0L)
+                {
+                    return new SourceValue(sum);
+                }
+            }
+            else if (l.DataType == DataType.Double && r.DataType == DataType.Double)
             {
                 return new SourceValue(l._dbl + r._dbl);
             }
@@ -540,10 +656,15 @@ namespace Chow.SourceData
         {
             if (l.DataType == DataType.Long && r.DataType == DataType.Long)
             {
-                return new SourceValue(l._long - r._long);
-            }
+                var difference = unchecked(l._long - r._long);
 
-            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+                // The difference fits unless the operands' signs differ and it lost the left one's.
+                if (((l._long ^ r._long) & (l._long ^ difference)) >= 0L)
+                {
+                    return new SourceValue(difference);
+                }
+            }
+            else if (l.DataType == DataType.Double && r.DataType == DataType.Double)
             {
                 return new SourceValue(l._dbl - r._dbl);
             }
@@ -556,10 +677,14 @@ namespace Chow.SourceData
         {
             if (l.DataType == DataType.Long && r.DataType == DataType.Long)
             {
-                return new SourceValue(l._long * r._long);
+                // Two factors that each fit in 32 bits can't overflow 64. That is nearly every
+                // multiplication a script does; the evaluator checks the product of any other pair.
+                if ((int)l._long == l._long && (int)r._long == r._long)
+                {
+                    return new SourceValue(l._long * r._long);
+                }
             }
-
-            if (l.DataType == DataType.Double && r.DataType == DataType.Double)
+            else if (l.DataType == DataType.Double && r.DataType == DataType.Double)
             {
                 return new SourceValue(l._dbl * r._dbl);
             }

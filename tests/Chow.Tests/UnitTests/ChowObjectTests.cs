@@ -1,4 +1,5 @@
-﻿using Chow;
+﻿using System.Numerics;
+using Chow;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
 
@@ -483,6 +484,169 @@ public class ChowObjectTests
             Assert.That(doubleObject != 4.5, Is.True);
             Assert.That(longObject == 1.0, Is.True);
         });
+    }
+
+    #endregion
+
+    #region Ints Of Any Size
+
+    [Test]
+    public void ImplicitToChowValue_BigInteger_RoundTripsViaConversion()
+    {
+        var value = BigInteger.Pow(2, 64);
+
+        ChowObject @object = value;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((BigInteger)@object, Is.EqualTo(value));
+            Assert.That(@object.ToString(), Is.EqualTo("18446744073709551616"));
+        });
+    }
+
+    [Test]
+    public void ImplicitToChowValue_BigIntegerThatFitsInLong_IsTheSameIntAsTheLong()
+    {
+        ChowObject fromBigInteger = new BigInteger(42);
+        ChowObject fromLong = 42L;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fromBigInteger == fromLong, Is.True);
+            Assert.That((long)fromBigInteger, Is.EqualTo(42L));
+        });
+    }
+
+    [Test]
+    public void ImplicitFromChowValue_BigInteger_ConvertsAsChowsIntDoes()
+    {
+        // Python: int(42) -> 42, int(True) -> 1, int(9.9) -> 9,
+        //         int('18446744073709551616') -> 18446744073709551616
+        ChowObject longObject = 42L;
+        ChowObject boolObject = true;
+        ChowObject doubleObject = 9.9;
+        ChowObject stringObject = "18446744073709551616";
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((BigInteger)longObject, Is.EqualTo(new BigInteger(42)));
+            Assert.That((BigInteger)boolObject, Is.EqualTo(BigInteger.One));
+            Assert.That((BigInteger)doubleObject, Is.EqualTo(new BigInteger(9)));
+            Assert.That((BigInteger)stringObject, Is.EqualTo(BigInteger.Pow(2, 64)));
+        });
+    }
+
+    [Test]
+    public void ImplicitFromChowValue_BigIntegerOnList_ThrowsTypeError()
+    {
+        var list = ChowObject.CreateList();
+
+        var exception = Assert.Catch<RuntimeException>(() => _ = (BigInteger)list);
+
+        Assert.That(exception!.ErrorName, Is.EqualTo("TypeError"));
+    }
+
+    [Test]
+    public void ImplicitFromChowValue_LongOnIntPast64Bits_ThrowsOverflowError()
+    {
+        ChowObject @object = BigInteger.Pow(2, 64);
+
+        var exception = Assert.Catch<RuntimeException>(() => _ = (long)@object);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.ErrorName, Is.EqualTo("OverflowError"));
+            Assert.That(exception.LineNumber, Is.Null);
+            Assert.That(
+                exception.Message,
+                Is.EqualTo("OverflowError: Python int too large to convert to C long"));
+        });
+    }
+
+    [Test]
+    public void ImplicitFromChowValue_DoubleOnIntPast64Bits_ReturnsNearestDouble()
+    {
+        // Python: float(2**64) -> 1.8446744073709552e+19
+        ChowObject @object = BigInteger.Pow(2, 64);
+
+        Assert.That((double)@object, Is.EqualTo(18446744073709551616.0));
+    }
+
+    [Test]
+    public void Create_BigInteger_ReturnsChowInt()
+    {
+        var value = BigInteger.Pow(2, 64);
+
+        var @object = ChowObject.Create(value);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(@object == value, Is.True);
+            Assert.That(@object.As<BigInteger>(), Is.EqualTo(value));
+        });
+    }
+
+    [Test]
+    public void Equality_ChowValueBigInteger_MatchesValue()
+    {
+        var value = BigInteger.Pow(2, 64);
+        ChowObject bigObject = value;
+        ChowObject longObject = 42L;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(bigObject == value, Is.True);
+            Assert.That(bigObject != value + 1, Is.True);
+            Assert.That(longObject == new BigInteger(42), Is.True);
+            Assert.That(longObject != value, Is.True);
+            Assert.That(bigObject == (ChowObject)value, Is.True);
+            Assert.That(bigObject.GetHashCode(), Is.EqualTo(((ChowObject)value).GetHashCode()));
+        });
+    }
+
+    [Test]
+    public void Equality_IntPast64BitsWithLong_IsFalseWithoutThrowing()
+    {
+        ChowObject @object = BigInteger.Pow(2, 64);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(@object == 0L, Is.False);
+            Assert.That(@object != long.MaxValue, Is.True);
+        });
+    }
+
+    [Test]
+    public void Equality_ChowValueWithLongDoubleOrBigInteger_EachStillBinds()
+    {
+        // A comparison picks its operator by the host type on the right. If the BigInteger
+        // operators made a comparison with a long or a double ambiguous, this would stop
+        // compiling. (A comparison with an int, such as `value == 5`, has always been ambiguous
+        // between the long and ChowObject operators, which is why these tests write 5L.)
+        ChowObject @object = 5;
+        long asLong = 5;
+        var asDouble = 5.0;
+        BigInteger asBigInteger = 5;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(@object == 5L, Is.True);
+            Assert.That(@object == asLong, Is.True);
+            Assert.That(@object == 5.0, Is.True);
+            Assert.That(@object == asDouble, Is.True);
+            Assert.That(@object == asBigInteger, Is.True);
+            Assert.That(@object != 6L, Is.True);
+            Assert.That(@object != 5.5, Is.True);
+            Assert.That(@object != asBigInteger + 1, Is.True);
+        });
+    }
+
+    [Test]
+    public void ToString_IntPast64Bits_ReturnsItsDigits()
+    {
+        ChowObject @object = -BigInteger.Pow(10, 30);
+
+        Assert.That(@object.ToString(), Is.EqualTo("-1000000000000000000000000000000"));
     }
 
     #endregion

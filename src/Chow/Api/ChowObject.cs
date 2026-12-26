@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Numerics;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
@@ -297,9 +298,33 @@ namespace Chow
         }
 
         /// <summary>Converts this object to a host <see cref="long"/>.</summary>
+        /// <exception cref="RuntimeException">
+        /// This object is an <c>int</c> too large for a <see cref="long"/>: an
+        /// <c>OverflowError</c>. Convert to a <see cref="BigInteger"/> to receive an <c>int</c> of
+        /// any size.
+        /// </exception>
         public static implicit operator long(ChowObject @object)
         {
             return @object.SourceValue.ToLong();
+        }
+
+        /// <summary>
+        /// Converts a host <see cref="BigInteger"/> to a Chow <c>int</c>. A Chow <c>int</c> has no
+        /// size limit, so every value converts.
+        /// </summary>
+        public static implicit operator ChowObject(BigInteger value)
+        {
+            return new ChowObject(new SourceValue(value));
+        }
+
+        /// <summary>
+        /// Converts this object to a host <see cref="BigInteger"/>, as Chow's <c>int()</c> converts
+        /// it: an <c>int</c> of any size keeps its value, a <c>float</c> loses its fraction, and a
+        /// <c>str</c> is read as decimal digits.
+        /// </summary>
+        public static implicit operator BigInteger(ChowObject @object)
+        {
+            return @object.SourceValue.ToInteger().ToBigInteger();
         }
 
         /// <summary>Converts a host <see cref="double"/> to a Chow <c>float</c>.</summary>
@@ -672,6 +697,13 @@ namespace Chow
         /// <summary>Determines whether this object equals a host <see cref="long"/>.</summary>
         public static bool operator ==(ChowObject l, long r)
         {
+            // An int too large for a long equals none, and asking doesn't raise the
+            // OverflowError that converting it would.
+            if (!(l is null) && l.SourceValue.DataType == DataType.BigInt)
+            {
+                return false;
+            }
+
             return l?.SourceValue.ToLong() == r;
         }
 
@@ -679,6 +711,22 @@ namespace Chow
         /// Determines whether this object differs from a host <see cref="long"/>.
         /// </summary>
         public static bool operator !=(ChowObject l, long r)
+        {
+            return !(l == r);
+        }
+
+        /// <summary>
+        /// Determines whether this object equals a host <see cref="BigInteger"/>.
+        /// </summary>
+        public static bool operator ==(ChowObject l, BigInteger r)
+        {
+            return !(l is null) && l.SourceValue.ToInteger().ToBigInteger() == r;
+        }
+
+        /// <summary>
+        /// Determines whether this object differs from a host <see cref="BigInteger"/>.
+        /// </summary>
+        public static bool operator !=(ChowObject l, BigInteger r)
         {
             return !(l == r);
         }

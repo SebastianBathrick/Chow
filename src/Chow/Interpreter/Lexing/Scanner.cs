@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
+using Chow.SourceData;
 using Chow.Tokens;
 
 namespace Chow.Interpreter.Lexing
@@ -23,6 +25,14 @@ namespace Chow.Interpreter.Lexing
         sealed class Scanner
         {
             const int SingleIndentSize = 4;
+
+            const string FloatLiteralRangeErrorFormat = "float literal out of range: {0}";
+
+            // CPython 3.11's wording, hexadecimal advice included, though Chow has no such literals.
+            const string IntLiteralLimitErrorFormat =
+                "Exceeds the limit (4300) for integer string conversion: value has {0} digits; "
+                + "use sys.set_int_max_str_digits() to increase the limit - Consider hexadecimal "
+                + "for huge integer literals to avoid decimal conversion limits.";
     
             readonly string _sourceCode;
             readonly ITokenStream _tokenStream;
@@ -446,16 +456,19 @@ namespace Chow.Interpreter.Lexing
                     {
                         literal = double.Parse(lexeme, CultureInfo.InvariantCulture);
                     }
+                    else if (long.TryParse(lexeme, NumberStyles.None, CultureInfo.InvariantCulture, out var small))
+                    {
+                        literal = small;
+                    }
                     else
                     {
-                        literal = long.Parse(lexeme, CultureInfo.InvariantCulture);
+                        literal = ParseBigIntLiteral(lexeme, lineNum);
                     }
                 }
                 catch (OverflowException)
                 {
-                    throw new ScannerException(
-                        $"{(isFloat ? "float" : "int")} literal out of range: {lexeme}",
-                        lineNum);
+                    // Only a float: an int of any size has a value.
+                    throw new ScannerException(string.Format(FloatLiteralRangeErrorFormat, lexeme), lineNum);
                 }
                 catch (FormatException)
                 {
@@ -464,6 +477,18 @@ namespace Chow.Interpreter.Lexing
                 }
     
                 return literal;
+            }
+
+            // An int literal too large for 64 bits, which the compiler turns into a bigger int.
+            static object ParseBigIntLiteral(string lexeme, int lineNum)
+            {
+                // The lexeme is digits and nothing else, so its length is the digit count.
+                if (lexeme.Length > PythonInt.MaxTextDigits)
+                {
+                    throw new ScannerException(string.Format(IntLiteralLimitErrorFormat, lexeme.Length), lineNum);
+                }
+
+                return BigInteger.Parse(lexeme, NumberStyles.None, CultureInfo.InvariantCulture);
             }
     
             void ScanStringToken()

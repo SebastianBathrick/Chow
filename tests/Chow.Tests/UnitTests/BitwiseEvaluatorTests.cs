@@ -5,7 +5,8 @@ using Chow.SourceData;
 namespace Chow.Tests.UnitTests;
 
 /// <summary>
-/// Expected values verified against Python 3.11.0.
+/// Expected values verified against Python 3.11.0. The cases with an int past 64 bits were
+/// verified against Python 3.11.0 on 2026-12-26.
 /// </summary>
 public class BitwiseEvaluatorTests
 {
@@ -180,7 +181,63 @@ public class BitwiseEvaluatorTests
 
     #endregion
 
+    #region Ints past 64 bits
+
+    // Python: left <op> right -> expected. Verified against Python 3.11.0 on 2026-12-26.
+    [TestCase("&", "2**64", "255", "0")]
+    [TestCase("&", "2**64", "2**65 - 1", "18446744073709551616")]
+    [TestCase("&", "2**64 + 5", "2**64 + 3", "18446744073709551617")]
+    [TestCase("&", "-(2**64)", "2**65 - 1", "18446744073709551616")]
+    [TestCase("&", "2**64", "-1", "18446744073709551616")]
+    [TestCase("&", "-(2**64)", "-(2**64)", "-18446744073709551616")]
+    [TestCase("&", "2**64", "True", "0")]
+    [TestCase("&", "True", "2**64 + 1", "1")]
+    [TestCase("|", "2**64", "1", "18446744073709551617")]
+    [TestCase("|", "-(2**64)", "1", "-18446744073709551615")]
+    [TestCase("|", "-(2**64)", "5", "-18446744073709551611")]
+    [TestCase("|", "2**64", "2**65", "55340232221128654848")]
+    [TestCase("|", "2**64", "-1", "-1")]
+    [TestCase("|", "True", "2**64", "18446744073709551617")]
+    [TestCase("|", "2**64", "False", "18446744073709551616")]
+    [TestCase("^", "2**64", "-1", "-18446744073709551617")]
+    [TestCase("^", "2**64", "2**64", "0")]
+    [TestCase("^", "2**64", "2**64 + 1", "1")]
+    [TestCase("^", "2**64", "1", "18446744073709551617")]
+    [TestCase("^", "-(2**64)", "2**64", "-36893488147419103232")]
+    [TestCase("^", "2**64", "True", "18446744073709551617")]
+    public void Operator_IntPast64Bits_MatchesPython(string op, string left, string right, string expected)
+    {
+        var result = Evaluate(IntegerOperators[op], PythonNotation.Value(left), PythonNotation.Value(right));
+        var expectedValue = PythonNotation.Value(expected);
+
+        // The same size of int too: a result that fits in 64 bits is a Long again.
+        Assert.That(result.DataType, Is.EqualTo(expectedValue.DataType));
+        Assert.That(result.Equals(expectedValue), Is.True, $"Expected {expectedValue}, but was {result}");
+    }
+
+    // Python: 2**64 & 1.5 -> TypeError: unsupported operand type(s) for &: 'int' and 'float'
+    [TestCase("&")]
+    [TestCase("|")]
+    [TestCase("^")]
+    public void Operator_IntPast64BitsWithFloat_RaisesTypeError(string op)
+    {
+        AssertTypeError(
+            () => Evaluate(IntegerOperators[op], PythonNotation.Value("2**64"), D(1.5)),
+            op,
+            "int",
+            "float");
+    }
+
+    #endregion
+
     #region Helpers
+
+    static readonly Dictionary<string, EvaluateBinary> IntegerOperators = new()
+    {
+        ["&"] = BitwiseEvaluator.And,
+        ["|"] = BitwiseEvaluator.Or,
+        ["^"] = BitwiseEvaluator.Xor
+    };
 
     static SourceValue L(long value) => new SourceValue(value);
 

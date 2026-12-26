@@ -1,12 +1,14 @@
+using System.Numerics;
 using Chow.SourceData;
 
 namespace Chow.Tests.UnitTests;
 
 /// <summary>
 /// SourceValue answers int-with-int and float-with-float operations itself and passes every other
-/// pairing to an evaluator. These tests use the evaluators as the reference model: over every pair
-/// of edge values, an operator must return exactly what its evaluator returns, or raise the same
-/// error. What the evaluators themselves return is checked against Python in their own tests.
+/// pairing to an evaluator, along with any pair of ints whose result doesn't fit in 64 bits. These
+/// tests use the evaluators as the reference model: over every pair of edge values, an operator
+/// must return exactly what its evaluator returns, or raise the same error. What the evaluators
+/// themselves return is checked against Python in their own tests.
 /// </summary>
 public class OperatorFastPathTests
 {
@@ -23,10 +25,12 @@ public class OperatorFastPathTests
         [">="] = (SourceValue.IsGreaterOrEqual, ComparisonEvaluator.EvaluateGreaterEqual)
     };
 
-    // Ints around zero and at both ends of the 64-bit range, where overflow wraps; floats covering
-    // both zeros, NaN, the infinities and the extremes; and one value of each other kind, so the
-    // pairings that are passed on to the evaluator are exercised too. No int lies between 2 and
-    // 2^31, which keeps str * int from building a huge string.
+    // Ints around zero and at both ends of the 64-bit range, where a result stops fitting and
+    // becomes a bigger int; the 32-bit limits and the square root of the range, where the
+    // multiplication fast path hands over to the evaluator; ints already past 64 bits; floats
+    // covering both zeros, NaN, the infinities and the extremes; and one value of each other kind,
+    // so the pairings that are passed on to the evaluator are exercised too. No int lies between 2
+    // and 2^31 - 1, which keeps str * int from building a huge string.
     static readonly SourceValue[] EdgeValues =
     {
         new(0L),
@@ -40,6 +44,17 @@ public class OperatorFastPathTests
         new(long.MinValue + 1),
         new(1L << 62),
         new((1L << 53) + 1),
+        new((long)int.MaxValue),
+        new((long)int.MinValue),
+        new(1L << 31),
+        new(-(1L << 31) - 1),
+        new(3037000499L),
+        new(3037000500L),
+        new(-3037000500L),
+        new(BigInteger.Pow(2, 63)),
+        new(BigInteger.Pow(2, 64)),
+        new(-BigInteger.Pow(2, 64)),
+        new(BigInteger.Pow(10, 400)),
         new(0.0),
         new(-0.0),
         new(1.5),
@@ -99,6 +114,22 @@ public class OperatorFastPathTests
         // an evaluator with itself.
         Assert.That(EdgeValues.Count(v => v.DataType == DataType.Long), Is.GreaterThan(1));
         Assert.That(EdgeValues.Count(v => v.DataType == DataType.Double), Is.GreaterThan(1));
+    }
+
+    [TestCase("+")]
+    [TestCase("-")]
+    [TestCase("*")]
+    public void EdgeValues_IncludePairsWhoseResultLeaves64Bits(string op)
+    {
+        // Guards the table too: the overflow test in each fast path is only exercised by a pair of
+        // 64-bit ints whose result is a bigger int.
+        var (operation, _) = Operators[op];
+        var longs = EdgeValues.Where(v => v.DataType == DataType.Long).ToArray();
+
+        var overflowingPairs = longs.Sum(
+            left => longs.Count(right => operation(right, left).DataType == DataType.BigInt));
+
+        Assert.That(overflowingPairs, Is.GreaterThan(1));
     }
 
     #region Helpers

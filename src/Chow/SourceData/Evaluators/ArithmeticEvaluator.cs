@@ -1,4 +1,6 @@
 using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -19,6 +21,7 @@ namespace Chow.SourceData
         // TODO: Create seperate classes to map conversion rules
 
         // Python treats bool as a subtype of int; any float operand promotes the whole op to float.
+        // A pair of ints is worked out in 64 bits (Long) unless either is past them (BigInt).
         static readonly DataType?[,] NumericConversionMap = BuildConversionMap(
             new[]
             {
@@ -30,7 +33,14 @@ namespace Chow.SourceData
                 (DataType.Long, DataType.Long, DataType.Long),
                 (DataType.Long, DataType.Double, DataType.Double),
                 (DataType.Double, DataType.Long, DataType.Double),
-                (DataType.Double, DataType.Double, DataType.Double)
+                (DataType.Double, DataType.Double, DataType.Double),
+                (DataType.BigInt, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Long, DataType.BigInt),
+                (DataType.Long, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Bool, DataType.BigInt),
+                (DataType.Bool, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Double, DataType.Double),
+                (DataType.Double, DataType.BigInt, DataType.Double)
             });
 
         // Extends numeric pairs with sequence-concatenation pairs valid for `+`.
@@ -46,6 +56,13 @@ namespace Chow.SourceData
                 (DataType.Long, DataType.Double, DataType.Double),
                 (DataType.Double, DataType.Long, DataType.Double),
                 (DataType.Double, DataType.Double, DataType.Double),
+                (DataType.BigInt, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Long, DataType.BigInt),
+                (DataType.Long, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Bool, DataType.BigInt),
+                (DataType.Bool, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Double, DataType.Double),
+                (DataType.Double, DataType.BigInt, DataType.Double),
                 (DataType.Str, DataType.Str, DataType.Str),
                 (DataType.List, DataType.List, DataType.List)
             });
@@ -63,14 +80,25 @@ namespace Chow.SourceData
                 (DataType.Long, DataType.Double, DataType.Double),
                 (DataType.Double, DataType.Long, DataType.Double),
                 (DataType.Double, DataType.Double, DataType.Double),
+                (DataType.BigInt, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Long, DataType.BigInt),
+                (DataType.Long, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Bool, DataType.BigInt),
+                (DataType.Bool, DataType.BigInt, DataType.BigInt),
+                (DataType.BigInt, DataType.Double, DataType.Double),
+                (DataType.Double, DataType.BigInt, DataType.Double),
                 (DataType.Str, DataType.Long, DataType.Str),
                 (DataType.Str, DataType.Bool, DataType.Str),
+                (DataType.Str, DataType.BigInt, DataType.Str),
                 (DataType.Long, DataType.Str, DataType.Str),
                 (DataType.Bool, DataType.Str, DataType.Str),
+                (DataType.BigInt, DataType.Str, DataType.Str),
                 (DataType.List, DataType.Long, DataType.List),
                 (DataType.List, DataType.Bool, DataType.List),
+                (DataType.List, DataType.BigInt, DataType.List),
                 (DataType.Long, DataType.List, DataType.List),
-                (DataType.Bool, DataType.List, DataType.List)
+                (DataType.Bool, DataType.List, DataType.List),
+                (DataType.BigInt, DataType.List, DataType.List)
             });
 
         public static DataType?[,] BuildConversionMap((DataType left, DataType right, DataType result)[] pairs)
@@ -90,7 +118,8 @@ namespace Chow.SourceData
         {
             switch (GetConversionDataType(AdditionConversionMap, ref l, ref r, Operator.Add))
             {
-                case DataType.Long:   return new SourceValue(l.ToLong()   + r.ToLong());
+                case DataType.Long:   return PythonInt.Add(l.ToLong(), r.ToLong());
+                case DataType.BigInt: return EvaluateBigInteger(Operator.Add, ref l, ref r);
                 case DataType.Double: return new SourceValue(l.ToDouble() + r.ToDouble());
 
                 // Python overloads `+` for sequence concatenation; strings keep string results.
@@ -112,9 +141,13 @@ namespace Chow.SourceData
                 return SubtractSets(ref l, ref r);
             }
 
-            return convDataType == DataType.Long
-                ? new SourceValue(l.ToLong()   - r.ToLong())
-                : new SourceValue(l.ToDouble() - r.ToDouble());
+            switch (convDataType.Value)
+            {
+                case DataType.Long:   return PythonInt.Subtract(l.ToLong(), r.ToLong());
+                case DataType.BigInt: return EvaluateBigInteger(Operator.Subtract, ref l, ref r);
+                case DataType.Double: return new SourceValue(l.ToDouble() - r.ToDouble());
+                default: throw new UnreachableException(nameof(Subtract));
+            }
         }
 
         // Set difference: two sets, or a keys view on either side with any iterable on the other.
@@ -137,7 +170,8 @@ namespace Chow.SourceData
         {
             switch (GetConversionDataType(MultiplicationConversionMap, ref l, ref r, Operator.Multiply))
             {
-                case DataType.Long:   return new SourceValue(l.ToLong()   * r.ToLong());
+                case DataType.Long:   return PythonInt.Multiply(l.ToLong(), r.ToLong());
+                case DataType.BigInt: return EvaluateBigInteger(Operator.Multiply, ref l, ref r);
                 case DataType.Double: return new SourceValue(l.ToDouble() * r.ToDouble());
                 case DataType.Str:
                 {
@@ -173,11 +207,18 @@ namespace Chow.SourceData
         {
             // Python: `/` always yields float (e.g. 9 / 3 → 3.0), even for int operands.
             // Lookup validates operand types; result type is always double regardless of map value.
-            GetConversionDataType(
+            var convDataType = GetConversionDataType(
                 NumericConversionMap,
                 ref l,
                 ref r,
                 Operator.Divide);
+
+            if (convDataType == DataType.BigInt)
+            {
+                // Two ints, at least one past 64 bits. Dividing them as floats would fail for an
+                // int too large for a float, even when the quotient is an ordinary number.
+                return EvaluateBigInteger(Operator.Divide, ref l, ref r);
+            }
 
             var rightDbl = r.ToDouble();
             var leftDbl = l.ToDouble();
@@ -200,12 +241,15 @@ namespace Chow.SourceData
                 ref r,
                 Operator.Modulus);
 
-            if (convDataType == DataType.Long)
+            switch (convDataType)
             {
-                return new SourceValue(ModLong(l.ToLong(), r.ToLong()));
+                case DataType.Long:
+                    return new SourceValue(ModLong(l.ToLong(), r.ToLong()));
+                case DataType.BigInt:
+                    return EvaluateBigInteger(Operator.Modulus, ref l, ref r);
+                default:
+                    return new SourceValue(ModDouble(l.ToDouble(), r.ToDouble()));
             }
-
-            return new SourceValue(ModDouble(l.ToDouble(), r.ToDouble()));
         }
 
         static double ModDouble(double l, double r)
@@ -259,13 +303,16 @@ namespace Chow.SourceData
                 ref r,
                 Operator.FloorDivide);
 
-            if (convDataType == DataType.Long)
+            switch (convDataType)
             {
-                // Integer // stays in longs so large quotients are not rounded via double.
-                return new SourceValue(FloorDivideLong(l.ToLong(), r.ToLong()));
+                case DataType.Long:
+                    // Integer // stays in longs so large quotients are not rounded via double.
+                    return FloorDivideLong(l.ToLong(), r.ToLong());
+                case DataType.BigInt:
+                    return EvaluateBigInteger(Operator.FloorDivide, ref l, ref r);
+                default:
+                    return new SourceValue(FloorDivideDouble(l.ToDouble(), r.ToDouble()));
             }
-
-            return new SourceValue(FloorDivideDouble(l.ToDouble(), r.ToDouble()));
         }
 
 
@@ -280,7 +327,7 @@ namespace Chow.SourceData
             return Math.Floor(l / r);
         }
 
-        static long FloorDivideLong(long l, long r)
+        static SourceValue FloorDivideLong(long l, long r)
         {
             if (r == 0L)
             {
@@ -288,11 +335,11 @@ namespace Chow.SourceData
             }
 
             // Dividing by -1 negates. Answered here because .NET raises an OverflowException for
-            // the smallest integer `/` -1. Negating that one wraps, as integer overflow does
-            // everywhere else.
+            // the smallest integer `/` -1, the one quotient of two 64-bit ints that needs a
+            // bigger int.
             if (r == -1L)
             {
-                return unchecked(-l);
+                return PythonInt.Negate(l);
             }
 
             var q = l / r;
@@ -304,7 +351,7 @@ namespace Chow.SourceData
                 q--;
             }
 
-            return q;
+            return new SourceValue(q);
         }
 
         #endregion
@@ -327,10 +374,13 @@ namespace Chow.SourceData
                 if (exponentLong >= 0L)
                 {
                     // Exact integer path; avoids double precision loss (e.g. 10 ** 16).
-                    var result = ExponentiateLong(l.ToLong(), exponentLong);
-                    return new SourceValue(result);
+                    return PythonInt.Pow(l.ToLong(), exponentLong);
                 }
                 // Negative int exponent (e.g. 2 ** -3) falls through to float Math.Mod below.
+            }
+            else if (convDataType == DataType.BigInt && PythonInt.Sign(ref r) >= 0)
+            {
+                return EvaluateBigInteger(Operator.Exponentiate, ref l, ref r);
             }
 
             var baseDbl = l.ToDouble();
@@ -345,26 +395,6 @@ namespace Chow.SourceData
             return new SourceValue(Math.Pow(baseDbl, exponentDbl));
         }
 
-        // Exponent-by-squaring. Caller guarantees exponent >= 0.
-        // Overflow wraps silently (Python uses arbitrary-precision int; not modeled here).
-        static long ExponentiateLong(long l, long r)
-        {
-            var result = 1L;
-
-            while (r > 0L)
-            {
-                if ((r & 1L) == 1L)
-                {
-                    result *= l;
-                }
-
-                l *= l;
-                r >>= 1;
-            }
-
-            return result;
-        }
-
         #endregion
 
         #region Unary Operations
@@ -376,13 +406,49 @@ namespace Chow.SourceData
                 case DataType.Bool:
                 case DataType.Long:
                     // Python treats bool as int here: -True -> -1, -False -> 0.
-                    return new SourceValue(-operand.ToLong());
+                    return PythonInt.Negate(operand.ToLong());
+                case DataType.BigInt:
+                    return EvaluateBigInteger(Operator.Negate, ref operand, ref operand);
                 case DataType.Double:
                     return new SourceValue(-operand.ToDouble());
                 default:
                     throw UnsupportedUnary(ref operand, Operator.Negate);
             }
 
+        }
+
+        #endregion
+
+        #region Ints Past 64 Bits
+
+        /// <summary>
+        /// An operator applied to ints of which at least one is past 64 bits. Unary minus passes
+        /// its operand as both.
+        /// </summary>
+        /// <remarks>
+        /// Out of line so that no method above has a <see cref="BigInteger"/> local: see the
+        /// remarks on <see cref="PythonInt"/>.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static SourceValue EvaluateBigInteger(Operator op, ref SourceValue l, ref SourceValue r)
+        {
+            var left = l.ToBigInteger();
+            var right = r.ToBigInteger();
+
+            switch (op)
+            {
+                case Operator.Add:         return new SourceValue(left + right);
+                case Operator.Subtract:    return new SourceValue(left - right);
+                case Operator.Multiply:    return new SourceValue(PythonInt.Multiply(left, right));
+                case Operator.Divide:      return new SourceValue(PythonInt.TrueDivide(left, right));
+                case Operator.Modulus:     return new SourceValue(PythonInt.Mod(left, right));
+                case Operator.FloorDivide: return new SourceValue(PythonInt.FloorDivide(left, right));
+
+                // The caller sends a negative exponent to the float path instead.
+                case Operator.Exponentiate: return new SourceValue(PythonInt.Pow(left, right));
+                case Operator.Negate:      return new SourceValue(-left);
+                default: throw new UnreachableException(nameof(EvaluateBigInteger));
+            }
         }
 
         #endregion
@@ -431,8 +497,16 @@ namespace Chow.SourceData
         /// </summary>
         /// <exception cref="MemoryException">The result would have more items than
         /// <see cref="MaxSequenceLength"/>.</exception>
+        /// <exception cref="OverflowErrorException">The count is an int past 64 bits.</exception>
         static int ToRepeatCount(ref SourceValue value, int length)
         {
+            // CPython turns the count into an index before it looks at the sequence, so a count
+            // of that size is an error whatever its sign, and even for an empty sequence.
+            if (value.DataType == DataType.BigInt)
+            {
+                throw new OverflowErrorException(PythonInt.IndexSizedError);
+            }
+
             var count = value.ToLong();
 
             if (count <= 0L || length == 0)

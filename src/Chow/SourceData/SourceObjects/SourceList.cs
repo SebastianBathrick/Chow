@@ -42,8 +42,7 @@ namespace Chow.SourceData
                     return GetSlice(slice.Start, slice.Stop, slice.Step);
                 }
                 default:
-                    throw new DataTypeException(
-                        string.Format(IndexTypeErrorFormat, DataTypeNames.GetTypeName(key)));
+                    throw InvalidIndex(key);
             }
 
         }
@@ -52,11 +51,36 @@ namespace Chow.SourceData
         {
             if (key.DataType != DataType.Long)
             {
-                throw new DataTypeException(
-                    string.Format(IndexTypeErrorFormat, DataTypeNames.GetTypeName(key)));
+                throw InvalidIndex(key);
             }
 
             this[(int)key.ToLong()] = value;
+        }
+
+        // The error for an index that isn't an int that fits in 64 bits.
+        static RuntimeException InvalidIndex(SourceValue key)
+        {
+            // CPython turns the index into a machine integer before it looks at the list, so an
+            // int too large for one is reported as that and not as out of range.
+            if (key.DataType == DataType.BigInt)
+            {
+                return new IndexException(PythonInt.IndexSizedError);
+            }
+
+            return new DataTypeException(
+                string.Format(IndexTypeErrorFormat, DataTypeNames.GetTypeName(key)));
+        }
+
+        // The error for a method's index argument that isn't an int that fits in 64 bits.
+        static RuntimeException InvalidIndexArgument(SourceValue arg)
+        {
+            if (arg.DataType == DataType.BigInt)
+            {
+                return new OverflowErrorException(PythonInt.SizeError);
+            }
+
+            return new DataTypeException(
+                string.Format(IntegerArgErrorFormat, DataTypeNames.GetTypeName(arg)));
         }
 
         public override void AppendItem(SourceValue value)
@@ -139,8 +163,7 @@ namespace Chow.SourceData
         {
             if (args[0].DataType != DataType.Long)
             {
-                throw new DataTypeException(
-                    string.Format(IntegerArgErrorFormat, DataTypeNames.GetTypeName(args[0])));
+                throw InvalidIndexArgument(args[0]);
             }
 
             var idx = (int)args[0];
@@ -171,8 +194,7 @@ namespace Chow.SourceData
             {
                 if (args[0].DataType != DataType.Long)
                 {
-                    throw new DataTypeException(
-                        string.Format(IntegerArgErrorFormat, DataTypeNames.GetTypeName(args[0])));
+                    throw InvalidIndexArgument(args[0]);
                 }
 
                 index = (int)args[0];
@@ -392,18 +414,20 @@ namespace Chow.SourceData
 
             var sliced = new SourceList();
 
+            // Counted in 64 bits: a step near the largest int would overflow a 32-bit counter
+            // on its first addition.
             if (step > 0)
             {
-                for (var i = start; i < stop; i += step)
+                for (long i = start; i < stop; i += step)
                 {
-                    sliced._elements.Add(_elements[i]);
+                    sliced._elements.Add(_elements[(int)i]);
                 }
             }
             else
             {
-                for (var i = start; i > stop; i += step)
+                for (long i = start; i > stop; i += step)
                 {
-                    sliced._elements.Add(_elements[i]);
+                    sliced._elements.Add(_elements[(int)i]);
                 }
             }
 
@@ -415,6 +439,14 @@ namespace Chow.SourceData
             if (value.DataType == DataType.None)
             {
                 return defaultValue;
+            }
+
+            // (CPython: _PyEval_SliceIndex) An int too large for a machine integer is not an
+            // error in a slice. It stands for the nearest one there is, which is past either end
+            // of any list.
+            if (value.DataType == DataType.BigInt)
+            {
+                return PythonInt.Sign(ref value) < 0 ? int.MinValue : int.MaxValue;
             }
 
             if (value.DataType != DataType.Long)

@@ -18,6 +18,7 @@ from typing import Callable
 
 import gen_dict_layouts
 import gen_dicts
+import gen_ints
 import gen_set_algebra
 import gen_set_literals
 import gen_sets
@@ -50,6 +51,8 @@ SUITES = [
           lambda count, seed: gen_set_literals.programs(count, seed, "names"), checks_words=True),
     Suite("set-algebra", "set operators and methods, dict_keys set operations, & | ^ on ints",
           gen_set_algebra.programs),
+    Suite("ints", "ints of any size: arithmetic, comparison, conversion, hashing and indexing at the 64-bit edge",
+          gen_ints.programs),
     Suite("set-literals-startup", "set displays with names CPython interns at startup (known gap)",
           lambda count, seed: gen_set_literals.programs(count, seed, "startup"), gated=False, checks_words=True),
 ]
