@@ -18,20 +18,9 @@ namespace Chow.SourceData
         const string IndexTypeErrorFormat = "list indices must be integers, not {0}";
         const string IntegerArgErrorFormat = "'{0}' object cannot be interpreted as an integer";
 
-        static readonly List<string> MethodNames = new List<string>
-        {
-            MethodAppendName,
-            MethodClearName,
-            MethodInsertName,
-            MethodPopName,
-            MethodRemoveName,
-            MethodReverseName
-        };
+        static readonly BuiltInMethodTable Methods = CreateMethods();
 
         readonly List<SourceValue> _elements = new List<SourceValue>();
-
-        // Lazily created on first attribute access; most lists never look up a method.
-        Dictionary<string, SourceValue> _methodCache;
 
         public int Count => _elements.Count;
 
@@ -75,23 +64,7 @@ namespace Chow.SourceData
             _elements.Add(value);
         }
 
-        public override SourceValue GetAttribute(SourceValue name)
-        {
-            var methodName = name.ToString();
-            _methodCache = _methodCache ?? new Dictionary<string, SourceValue>();
-
-            if (_methodCache.TryGetValue(methodName, out var method))
-            {
-                return method;
-            }
-
-            method = new SourceValue(GetMethod(methodName));
-            _methodCache[methodName] = method;
-
-            return method;
-        }
-
-        public override List<string> Directory => MethodNames;
+        protected override BuiltInMethodTable MethodTable => Methods;
 
         // Python `in` compares with == semantics, not strict identity/equality.
         public override bool Contains(SourceValue value)
@@ -148,24 +121,22 @@ namespace Chow.SourceData
             return idx;
         }
 
+        // The argument counts are checked against the signatures in CreateMethods before any of
+        // these methods run.
         SourceValue Append(SourceValue[] args)
         {
-            ValidateArguments(args, 1);
             _elements.Add(args[0]);
             return SourceValue.None;
         }
 
-        SourceValue Clear(SourceValue[] args)
+        SourceValue Clear()
         {
-            ValidateArguments(args);
             _elements.Clear();
             return SourceValue.None;
         }
 
         SourceValue Insert(SourceValue[] args)
         {
-            ValidateArguments(args, 2);
-
             if (args[0].DataType != DataType.Long)
             {
                 throw new DataTypeException(
@@ -189,11 +160,6 @@ namespace Chow.SourceData
 
         SourceValue Pop(SourceValue[] args)
         {
-            if (args != null && args.Length > 1)
-            {
-                throw new DataTypeException($"pop expected at most 1 argument, got {args.Length}");
-            }
-
             if (_elements.Count == 0)
             {
                 throw new IndexException("pop from empty list");
@@ -201,7 +167,7 @@ namespace Chow.SourceData
 
             var index = _elements.Count - 1;
 
-            if (args != null && args.Length == 1)
+            if (args.Length == 1)
             {
                 if (args[0].DataType != DataType.Long)
                 {
@@ -230,8 +196,6 @@ namespace Chow.SourceData
 
         SourceValue Remove(SourceValue[] args)
         {
-            ValidateArguments(args, 1);
-
             for (var i = 0; i < _elements.Count; i++)
             {
                 if (!SourceValue.IsEqual(_elements[i], args[0]).ToBool())
@@ -246,34 +210,46 @@ namespace Chow.SourceData
             throw new ValueException("list.remove(x): x not in list");
         }
 
-        SourceValue Reverse(SourceValue[] args)
+        SourceValue Reverse()
         {
-            ValidateArguments(args);
             _elements.Reverse();
             return SourceValue.None;
         }
 
-        // Internal access level for testing purposes
-        internal Func<SourceValue[], SourceValue> GetMethod(string methodName)
+        internal override SourceValue InvokeMethod(int methodId, SourceValue[] args)
         {
-            switch (methodName)
+            switch ((Method)methodId)
             {
-                case MethodAppendName:
-                    return Append;
-                case MethodClearName:
-                    return Clear;
-                case MethodInsertName:
-                    return Insert;
-                case MethodPopName:
-                    return Pop;
-                case MethodRemoveName:
-                    return Remove;
-                case MethodReverseName:
-                    return Reverse;
+                case Method.Append:
+                    return Append(args);
+                case Method.Clear:
+                    return Clear();
+                case Method.Insert:
+                    return Insert(args);
+                case Method.Pop:
+                    return Pop(args);
+                case Method.Remove:
+                    return Remove(args);
+                case Method.Reverse:
+                    return Reverse();
                 default:
-                    throw new NotImplementedException(
-                        $"Method '{methodName}' is not implemented for SourceList");
+                    return base.InvokeMethod(methodId, args);
             }
+        }
+
+        // A new method needs a member of Method, a row here, and a case in InvokeMethod.
+        static BuiltInMethodTable CreateMethods()
+        {
+            var methods = new BuiltInMethodTable(DataTypeNames.GetTypeName(DataType.List));
+
+            methods.Add(MethodAppendName, (int)Method.Append, BuiltInArity.OneArgument);
+            methods.Add(MethodClearName, (int)Method.Clear, BuiltInArity.NoArguments);
+            methods.Add(MethodInsertName, (int)Method.Insert, 2, 2);
+            methods.Add(MethodPopName, (int)Method.Pop, 0, 1);
+            methods.Add(MethodRemoveName, (int)Method.Remove, BuiltInArity.OneArgument);
+            methods.Add(MethodReverseName, (int)Method.Reverse, BuiltInArity.NoArguments);
+
+            return methods;
         }
 
         public static bool ElementsEqual(SourceList a, SourceList b)
@@ -469,33 +445,14 @@ namespace Chow.SourceData
             return sb.ToString();
         }
 
-        static void ValidateArguments(SourceValue[] args, int reqArgCount = 0, DataType[] reqTypes = null)
+        enum Method
         {
-            var expectedCount = reqTypes?.Length ?? reqArgCount;
-            var actualCount = args?.Length       ?? 0;
-
-            if (actualCount != expectedCount)
-            {
-                throw new DataTypeException(
-                    $"Method requires {expectedCount} arguments, but {actualCount} were provided");
-            }
-
-            if (reqTypes == null)
-            {
-                return;
-            }
-
-            for (var i = 0; i < reqTypes.Length; i++)
-            {
-                if (args[i].DataType == reqTypes[i])
-                {
-                    continue;
-                }
-
-                throw new DataTypeException(
-                    $"Argument {i} must be of type {DataTypeNames.GetTypeName(reqTypes[i])}, "
-                    + $"but was {DataTypeNames.GetTypeName(args[i])}");
-            }
+            Append,
+            Clear,
+            Insert,
+            Pop,
+            Remove,
+            Reverse
         }
     }
 }

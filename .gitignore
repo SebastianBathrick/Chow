@@ -438,12 +438,14 @@ FodyWeavers.xsd
 
 # Keep repository-owned guidance and automation files tracked
 .vscode/
-!AGENTS.md
-!CLAUDE.md
 !.github/
-AGENTS.md
-CLAUDE.md
 .github/copilot-instructions.md
+
+# Coding agent context files: local only, never committed.
+# Unanchored, so these match the root file and every per-directory one.
+CLAUDE.md
+AGENTS.md
+
 BytecodeTransformations.md
 .idea/
 .idea/.idea.Chow.V2/.idea/workspace.xml

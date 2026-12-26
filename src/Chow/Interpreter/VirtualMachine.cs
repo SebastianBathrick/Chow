@@ -28,8 +28,15 @@ namespace Chow.Interpreter
         
         public static void RunFunctionCall(ref SourceValue func, out SourceValue returnVal, SourceValue[] args)
         {
-            // Built-in methods (list.append and friends) are plain delegates, so they are invoked
-            // directly instead of paying to stand up a Processor.
+            // Built-in functions and methods (len, list.append and friends) run no Chow code, so
+            // they are called directly instead of paying to stand up a Processor.
+            if (func.DataType == DataType.BuiltIn)
+            {
+                returnVal = ((SourceBuiltIn)func.ToObject()).Call(args);
+                return;
+            }
+
+            // So is a host delegate that ChowObject's conversion operators wrapped.
             if (func.ToObject() is Func<SourceValue[], SourceValue> hostDelegate)
             {
                 returnVal = hostDelegate.Invoke(args ?? Array.Empty<SourceValue>());

@@ -33,22 +33,22 @@ public class SourceSetTests
             }
             else if (roll < 90)
             {
-                set.GetMethod("discard")(new[] { key });
+                CallMethod(set, "discard", key);
                 model.Remove(ModelKey(key));
             }
             else if (roll < 95 && set.Length > 0)
             {
-                model.Remove(ModelKey(set.GetMethod("pop")(null)));
+                model.Remove(ModelKey(CallMethod(set, "pop")));
             }
             else if (roll < 96)
             {
-                set.GetMethod("clear")(null);
+                CallMethod(set, "clear");
                 model.Clear();
             }
             else
             {
                 // Copy path: a slot-for-slot copy or a clean reinsert, depending on sizes and dummies.
-                set = (SourceSet)set.GetMethod("copy")(null).ToObject();
+                set = (SourceSet)CallMethod(set, "copy").ToObject();
             }
 
             Assert.That(set.Length, Is.EqualTo(model.Count), $"length after step {step}");
@@ -119,7 +119,7 @@ public class SourceSetTests
 
             if (rng.Next(4) == 0)
             {
-                set.GetMethod("discard")(new[] { key });
+                CallMethod(set, "discard", key);
                 model.Remove(ModelKey(key));
             }
             else
@@ -145,16 +145,23 @@ public class SourceSetTests
         return new SourceValue(list);
     }
 
+    // Calls a built-in method the way a script does: read from the object by name, then called.
+    static SourceValue CallMethod(SourceObject target, string method, params SourceValue[] args)
+    {
+        Assert.That(target.TryGetMethod(method, out var bound), Is.True, $"no method named {method}");
+        return ((SourceBuiltIn)bound.ToObject()).Call(args);
+    }
+
     static SourceSet Call(SourceSet set, string method, SourceValue argument)
     {
-        return (SourceSet)set.GetMethod(method)(new[] { argument }).ToObject();
+        return (SourceSet)CallMethod(set, method, argument).ToObject();
     }
 
     // Runs an in-place method on a copy, leaving the original for the next operation.
     static SourceSet Update(SourceSet set, string method, SourceValue argument)
     {
         var copy = set.Copy();
-        copy.GetMethod(method)(new[] { argument });
+        CallMethod(copy, method, argument);
         return copy;
     }
 

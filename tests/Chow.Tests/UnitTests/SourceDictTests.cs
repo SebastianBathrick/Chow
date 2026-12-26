@@ -35,7 +35,7 @@ public class SourceDictTests
             }
             else if (roll < 93)
             {
-                dict.GetMethod("pop")(new[] { key, SourceValue.None });
+                CallMethod(dict, "pop", key, SourceValue.None);
 
                 if (model.Remove(modelKey))
                 {
@@ -44,7 +44,7 @@ public class SourceDictTests
             }
             else if (roll < 94)
             {
-                dict.GetMethod("clear")(null);
+                CallMethod(dict, "clear");
                 model.Clear();
                 order.Clear();
             }
@@ -67,7 +67,7 @@ public class SourceDictTests
                 }
 
                 // Updating with keys it already holds must change nothing.
-                dict.GetMethod("update")(new[] { new SourceValue(other) });
+                CallMethod(dict, "update", new SourceValue(other));
             }
 
             Assert.That(dict.Length, Is.EqualTo(model.Count), $"length after step {step}");
@@ -79,6 +79,13 @@ public class SourceDictTests
         }
 
         AssertMatchesModel(dict, model, order, keySpace, OperationCount);
+    }
+
+    // Calls a built-in method the way a script does: read from the object by name, then called.
+    static SourceValue CallMethod(SourceObject target, string method, params SourceValue[] args)
+    {
+        Assert.That(target.TryGetMethod(method, out var bound), Is.True, $"no method named {method}");
+        return ((SourceBuiltIn)bound.ToObject()).Call(args);
     }
 
     static void Put(Dictionary<string, long> model, List<string> order, string modelKey, long value)

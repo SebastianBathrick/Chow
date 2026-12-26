@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using Chow.Code;
-using Chow.Interpreter.Exceptions;
 
 namespace Chow.SourceData
 {
@@ -15,12 +13,9 @@ namespace Chow.SourceData
         const string ReprFormat = "dict_keys({0})";
         const string IsDisjointMethodName = "isdisjoint";
 
-        static readonly List<string> MethodNames = new List<string> { IsDisjointMethodName };
+        static readonly BuiltInMethodTable Methods = CreateMethods();
 
         readonly SourceDict _dict;
-
-        // Lazily created on first attribute access; most views never look up a method.
-        Dictionary<string, SourceValue> _methodCache;
 
         public SourceDictKeys(SourceDict dict)
         {
@@ -48,23 +43,7 @@ namespace Chow.SourceData
             return new SourceDictReverseIterator(_dict, yieldValues: false);
         }
 
-        public override SourceValue GetAttribute(SourceValue name)
-        {
-            var methodName = name.ToString();
-            _methodCache = _methodCache ?? new Dictionary<string, SourceValue>();
-
-            if (_methodCache.TryGetValue(methodName, out var method))
-            {
-                return method;
-            }
-
-            method = new SourceValue(GetMethod(methodName));
-            _methodCache[methodName] = method;
-
-            return method;
-        }
-
-        public override List<string> Directory => MethodNames;
+        protected override BuiltInMethodTable MethodTable => Methods;
 
         public override bool EqualsTo(SourceObject other)
         {
@@ -91,14 +70,25 @@ namespace Chow.SourceData
             return string.Format(ReprFormat, _dict.ToListRepresentation(values: false));
         }
 
-        public Func<SourceValue[], SourceValue> GetMethod(string methodName)
+        internal override SourceValue InvokeMethod(int methodId, SourceValue[] args)
         {
-            if (methodName == IsDisjointMethodName)
+            switch ((Method)methodId)
             {
-                return IsDisjointMethod;
+                case Method.IsDisjoint:
+                    return IsDisjointMethod(args);
+                default:
+                    return base.InvokeMethod(methodId, args);
             }
+        }
 
-            throw new NotImplementedException($"Method '{methodName}' is not implemented for SourceDictKeys");
+        // A new method needs a member of Method, a row here, and a case in InvokeMethod.
+        static BuiltInMethodTable CreateMethods()
+        {
+            var methods = new BuiltInMethodTable(DataTypeNames.GetTypeName(DataType.DictKeys));
+
+            methods.Add(IsDisjointMethodName, (int)Method.IsDisjoint, BuiltInArity.OneArgument);
+
+            return methods;
         }
 
         #region Set Operations
@@ -235,7 +225,6 @@ namespace Chow.SourceData
         // dictviews_isdisjoint: against a set or view, iterate whichever is shorter.
         SourceValue IsDisjointMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             var other = args[0];
 
             if (ReferenceEquals(other.ToObject(), this))
@@ -266,19 +255,11 @@ namespace Chow.SourceData
             return new SourceValue(true);
         }
 
-        static void ValidateArgumentCount(SourceValue[] args, int expectedCount)
-        {
-            var actualCount = args?.Length ?? 0;
-
-            if (actualCount == expectedCount)
-            {
-                return;
-            }
-
-            throw new DataTypeException(
-                $"Method requires {expectedCount} arguments, but {actualCount} were provided");
-        }
-
         #endregion
+
+        enum Method
+        {
+            IsDisjoint
+        }
     }
 }

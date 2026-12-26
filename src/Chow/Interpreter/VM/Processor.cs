@@ -512,29 +512,14 @@ namespace Chow.Interpreter.VM
                     break;
                 }
                 case DataType.List:
-                {
-                    var list = target.ToISourceObject();
-
-                    if (!list.Directory.Contains(attrName))
-                    {
-                        throw new AttributeException(
-                            DataTypeNames.GetTypeName(target),
-                            attrName,
-                            _callStack.CurrentLineNum);
-                    }
-
-                    _valStack.Push(list.GetAttribute(new SourceValue(attrName)));
-                    break;
-                }
                 case DataType.Dict:
                 case DataType.DictKeys:
                 case DataType.Set:
                 case DataType.FrozenSet:
                 {
-                    // TODO: Create a ToInternalDict and ToInternalList to clean this up
-                    var collection = target.ToISourceObject();
-
-                    if (!collection.Directory.Contains(attrName))
+                    // The only attributes these types have are their built-in methods. The type's
+                    // method table decides which names exist, so a frozenset has no add.
+                    if (!target.ToISourceObject().TryGetMethod(attrName, out var method))
                     {
                         throw new AttributeException(
                             DataTypeNames.GetTypeName(target),
@@ -542,8 +527,7 @@ namespace Chow.Interpreter.VM
                             _callStack.CurrentLineNum);
                     }
 
-                    // TODO: Add implicit overloads to convert strings/longs/ints/doubles/etc to SourceValues
-                    _valStack.Push(collection.GetAttribute(new SourceValue(attrName)));
+                    _valStack.Push(method);
                     break;
                 }
                 default:
@@ -755,6 +739,14 @@ namespace Chow.Interpreter.VM
                 return StayAtInstruction;
             }
 
+            // A built-in function, type or method. It checks its own argument count, and it runs no
+            // Chow code, so it needs none of the bracketing a host delegate gets below.
+            if (calleeValue.DataType == DataType.BuiltIn)
+            {
+                _valStack.Push(((SourceBuiltIn)calleeValue.ToObject()).Call(args));
+                return GoToNextInstruction;
+            }
+
             // Calling a class constructs an instance of it.
             if (calleeValue.DataType == DataType.Class)
             {
@@ -796,8 +788,8 @@ namespace Chow.Interpreter.VM
 
             switch (toObjVal)
             {
-                // Built-ins and built-in methods have this shape. It is tested first because every
-                // case below is a type test they would fail, and none of those cases can match it.
+                // A host delegate that ChowObject's conversion operators wrapped has this shape. It is
+                // tested first because none of the cases below can match it.
                 case Func<SourceValue[], SourceValue> funcSourceParams:
                     return funcSourceParams.Invoke(args ?? Array.Empty<SourceValue>());
                 case Action action:
@@ -891,8 +883,9 @@ namespace Chow.Interpreter.VM
                 case Func<ChowObject[], ChowObject> funcChowParams:
                     return ToSourceValue(funcChowParams.Invoke(ApiConverter.ConvertToClass(args)));
                 default:
-                    // TODO: After built-ins refactor, remove this
-                    return calleeValue.InvokeHostDelegate(args);
+                    // A host object that isn't a delegate is as uncallable as any Chow value.
+                    throw new DataTypeException(
+                        $"'{DataTypeNames.GetTypeName(calleeValue)}' object is not callable");
             }
         }
 

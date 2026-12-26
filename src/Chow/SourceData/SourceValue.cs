@@ -84,6 +84,7 @@ namespace Chow.SourceData
                 case DataType.Iterator:
                 case DataType.Set:
                 case DataType.FrozenSet:
+                case DataType.BuiltIn:
                 case DataType.Str:
                 case DataType.None:
                 case DataType.Long:
@@ -154,21 +155,6 @@ namespace Chow.SourceData
 
         #endregion
 
-        #region Interop
-
-        internal SourceValue InvokeHostDelegate(SourceValue[] args)
-        {
-            if (DataType == DataType.Object && _obj is Func<SourceValue[], SourceValue> methodDelegate)
-            {
-                return methodDelegate(args ?? Array.Empty<SourceValue>());
-            }
-
-            // A host object that isn't a delegate is as uncallable as any Chow value.
-            throw new DataTypeException($"'{DataTypeNames.GetTypeName(this)}' object is not callable");
-        }
-
-        #endregion
-
         #region Conversion Methods
 
         // NOTE: These methods are for internal use only and are more performant than AsType<T>()
@@ -208,6 +194,7 @@ namespace Chow.SourceData
                 case DataType.Iterator:
                 case DataType.Set:
                 case DataType.FrozenSet:
+                case DataType.BuiltIn:
                     return ((ISourceObject)_obj).Truthiness;
                 default:
                     throw new DataTypeException(GetConversionErrorMessage(this, DataType.Bool));

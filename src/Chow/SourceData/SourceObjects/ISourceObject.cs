@@ -29,6 +29,10 @@ namespace Chow.SourceData
 
         List<string> Directory { get; }
 
+        // ---------------- Built-in methods ----------------
+
+        bool TryGetMethod(string name, out SourceValue method);
+
         // ---------------- Item (container) protocol ----------------
 
         SourceValue GetItem(SourceValue key);

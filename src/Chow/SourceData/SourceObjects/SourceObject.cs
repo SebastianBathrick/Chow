@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Chow.Code;
+using Chow.Interpreter.Exceptions;
 
 namespace Chow.SourceData
 {
@@ -13,6 +14,10 @@ namespace Chow.SourceData
     /// </summary>
     abstract class SourceObject : ISourceObject
     {
+        // An attribute error raised from the object itself has no instruction to take a line number
+        // from. The Processor looks methods up through TryGetMethod, so its errors keep theirs.
+        const int NoLineNumber = -1;
+
         // ---------------- Construction ----------------
 
         /// <summary>
@@ -86,10 +91,22 @@ namespace Chow.SourceData
 
         // ---------------- Attribute protocol ----------------
 
-        /// <summary>(Python: <c>__getattribute__</c>)</summary>
+        /// <summary>
+        /// (Python: <c>__getattribute__</c>) Default reads a method of a type that has a
+        /// <see cref="MethodTable"/>, and is unsupported for any other type.
+        /// </summary>
         public virtual SourceValue GetAttribute(SourceValue name)
         {
-            throw new NotSupportedException(nameof(GetAttribute));
+            if (MethodTable == null)
+            {
+                throw new NotSupportedException(nameof(GetAttribute));
+            }
+
+            var attrName = name.ToString();
+
+            return TryGetMethod(attrName, out var method)
+                ? method
+                : throw new AttributeException(TypeName, attrName, NoLineNumber);
         }
 
         /// <summary>
@@ -109,10 +126,47 @@ namespace Chow.SourceData
             throw new NotSupportedException(nameof(DeleteAttribute));
         }
 
-        /// <summary>(Python: <c>__dir__</c>) VariableNames only.</summary>
-        public virtual List<string> Directory
+        /// <summary>
+        /// (Python: <c>__dir__</c>) Names only. Default is the names in <see cref="MethodTable"/>,
+        /// or null for a type without one.
+        /// </summary>
+        public virtual List<string> Directory => MethodTable?.Names;
+
+        // ---------------- Built-in methods ----------------
+
+        /// <summary>
+        /// The methods a built-in type gives its objects, such as <c>list.append</c>. Null, the
+        /// default, for a type with none. Override it together with <see cref="InvokeMethod"/>.
+        /// </summary>
+        protected virtual BuiltInMethodTable MethodTable => null;
+
+        /// <summary>
+        /// Reads a built-in method of this object as a new bound method. Returns
+        /// <see langword="false"/> when this object's type has no method called
+        /// <paramref name="name"/>.
+        /// </summary>
+        public bool TryGetMethod(string name, out SourceValue method)
         {
-            get;
+            var methodTable = MethodTable;
+
+            if (methodTable != null && methodTable.TryGetDefinition(name, out var definition))
+            {
+                method = new SourceValue(new SourceBuiltInMethod(this, definition));
+                return true;
+            }
+
+            method = SourceValue.None;
+            return false;
+        }
+
+        /// <summary>
+        /// Runs the method of this object that <paramref name="methodId"/> identifies in its
+        /// <see cref="MethodTable"/>. Only a <see cref="SourceBuiltInMethod"/> calls this, after
+        /// checking the argument count, so <paramref name="args"/> is never null.
+        /// </summary>
+        internal virtual SourceValue InvokeMethod(int methodId, SourceValue[] args)
+        {
+            throw new UnreachableException(nameof(InvokeMethod), $" {GetType().Name} has no method {methodId}.");
         }
 
         // ---------------- Item (container) protocol ----------------

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -33,16 +32,7 @@ namespace Chow.SourceData
         // compile.c: a literal with more pairs than half of this is built in chunks
         const int StackUseGuideline = 30;
 
-        static readonly List<string> MethodNames = new List<string>
-        {
-            GetMethodName,
-            ClearMethodName,
-            PopMethodName,
-            UpdateMethodName,
-            SetMethodName,
-            KeysMethodName,
-            ValuesMethodName
-        };
+        static readonly BuiltInMethodTable Methods = CreateMethods();
 
         // Py_EMPTY_KEYS's single index slot. Shared and never written: the first insert resizes.
         static readonly int[] EmptyKeysIndices = { IndexEmpty };
@@ -53,9 +43,6 @@ namespace Chow.SourceData
         int _used; // ma_used: live entries
         int _usable; // dk_usable: entries left before a resize
         bool _isStrOnlyTable = true; // DK_IS_UNICODE: CPython's table for exact-str keys, which the empty table counts as
-
-        // Lazily created on first attribute access; most dicts never look up a method.
-        Dictionary<string, SourceValue> _methodCache;
 
         public SourceDict()
         {
@@ -160,23 +147,7 @@ namespace Chow.SourceData
             return new SourceDictReverseIterator(this, yieldValues: false);
         }
 
-        public override SourceValue GetAttribute(SourceValue name)
-        {
-            var methodName = name.ToString();
-            _methodCache = _methodCache ?? new Dictionary<string, SourceValue>();
-
-            if (_methodCache.TryGetValue(methodName, out var method))
-            {
-                return method;
-            }
-
-            method = new SourceValue(GetMethod(methodName));
-            _methodCache[methodName] = method;
-
-            return method;
-        }
-
-        public override List<string> Directory => MethodNames;
+        protected override BuiltInMethodTable MethodTable => Methods;
 
         public override bool EqualsTo(SourceObject other)
         {
@@ -237,9 +208,10 @@ namespace Chow.SourceData
             return sb.ToString();
         }
 
+        // The argument counts are checked against the signatures in CreateMethods before any of
+        // these methods run.
         SourceValue Get(SourceValue[] args)
         {
-            ValidateArgRange(args, 1, 2);
             var key = args[0];
             PythonKeyComparer.ValidateHashable(key);
 
@@ -253,10 +225,8 @@ namespace Chow.SourceData
             return args.Length == 2 ? args[1] : SourceValue.None;
         }
 
-        SourceValue Clear(SourceValue[] args)
+        SourceValue Clear()
         {
-            ValidateArgumentCount(args, 0);
-
             // CPython swaps in the shared empty table rather than emptying the current one.
             _indices = EmptyKeysIndices;
             _entries = Array.Empty<Entry>();
@@ -269,7 +239,6 @@ namespace Chow.SourceData
 
         SourceValue Pop(SourceValue[] args)
         {
-            ValidateArgRange(args, 1, 2);
             var key = args[0];
             PythonKeyComparer.ValidateHashable(key);
 
@@ -283,7 +252,11 @@ namespace Chow.SourceData
 
         SourceValue Update(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
+            // dict.update() with nothing to merge changes nothing, as in CPython.
+            if (args.Length == 0)
+            {
+                return SourceValue.None;
+            }
 
             if (args[0].DataType != DataType.Dict)
             {
@@ -296,7 +269,6 @@ namespace Chow.SourceData
 
         SourceValue SetDefault(SourceValue[] args)
         {
-            ValidateArgRange(args, 1, 2);
             var key = args[0];
             PythonKeyComparer.ValidateHashable(key);
 
@@ -313,39 +285,53 @@ namespace Chow.SourceData
             return def;
         }
 
-        SourceValue Keys(SourceValue[] args)
+        SourceValue Keys()
         {
-            ValidateArgumentCount(args, 0);
             return new SourceValue(new SourceDictKeys(this));
         }
 
-        SourceValue Values(SourceValue[] args)
+        SourceValue Values()
         {
-            ValidateArgumentCount(args, 0);
             return new SourceValue(new SourceDictValues(this));
         }
 
-        public Func<SourceValue[], SourceValue> GetMethod(string methodName)
+        internal override SourceValue InvokeMethod(int methodId, SourceValue[] args)
         {
-            switch (methodName)
+            switch ((Method)methodId)
             {
-                case GetMethodName:
-                    return Get;
-                case ClearMethodName:
-                    return Clear;
-                case PopMethodName:
-                    return Pop;
-                case UpdateMethodName:
-                    return Update;
-                case SetMethodName:
-                    return SetDefault;
-                case KeysMethodName:
-                    return Keys;
-                case ValuesMethodName:
-                    return Values;
+                case Method.Get:
+                    return Get(args);
+                case Method.Clear:
+                    return Clear();
+                case Method.Pop:
+                    return Pop(args);
+                case Method.Update:
+                    return Update(args);
+                case Method.SetDefault:
+                    return SetDefault(args);
+                case Method.Keys:
+                    return Keys();
+                case Method.Values:
+                    return Values();
+                default:
+                    return base.InvokeMethod(methodId, args);
             }
+        }
 
-            throw new NotImplementedException($"Method '{methodName}' is not implemented for SourceDict");
+        // A new method needs a member of Method, a row here, and a case in InvokeMethod.
+        static BuiltInMethodTable CreateMethods()
+        {
+            var methods = new BuiltInMethodTable(DataTypeNames.GetTypeName(DataType.Dict));
+
+            methods.Add(GetMethodName, (int)Method.Get, 1, 2);
+            methods.Add(ClearMethodName, (int)Method.Clear, BuiltInArity.NoArguments);
+            methods.Add(PopMethodName, (int)Method.Pop, 1, 2);
+            methods.Add(UpdateMethodName, (int)Method.Update, 0, 1);
+            methods.Add(SetMethodName, (int)Method.SetDefault, 1, 2);
+            methods.Add(KeysMethodName, (int)Method.Keys, BuiltInArity.NoArguments);
+            methods.Add(ValuesMethodName, (int)Method.Values, BuiltInArity.NoArguments);
+
+            return methods;
         }
 
         public static bool ElementsEqual(SourceDict a, SourceDict b)
@@ -447,7 +433,7 @@ namespace Chow.SourceData
         }
 
         /// <summary>CPython's <c>dict_merge</c> with override, used by <c>update</c>, <c>dict()</c>, and <c>|</c>.</summary>
-        void MergeFrom(SourceDict other)
+        internal void MergeFrom(SourceDict other)
         {
             if (ReferenceEquals(other, this) || other._used == 0)
             {
@@ -705,32 +691,15 @@ namespace Chow.SourceData
             return sb.ToString();
         }
 
-        static void ValidateArgumentCount(SourceValue[] args, int expectedCount)
+        enum Method
         {
-            var actualCount = args?.Length ?? 0;
-
-            if (actualCount == expectedCount)
-            {
-                return;
-            }
-
-            throw new DataTypeException(
-                $"Method requires {expectedCount} arguments, but {actualCount} were provided");
-        }
-
-        static void ValidateArgRange(SourceValue[] args, int min, int max)
-        {
-            var actualCount = args?.Length ?? 0;
-
-            if (actualCount >= min && actualCount <= max)
-            {
-                return;
-            }
-
-            throw new DataTypeException(
-                $"Method requires between {min} and {max} arguments, but "
-                + $"{actualCount} were provided");
-
+            Get,
+            Clear,
+            Pop,
+            Update,
+            SetDefault,
+            Keys,
+            Values
         }
 
         struct Entry

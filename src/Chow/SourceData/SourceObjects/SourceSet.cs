@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Text;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -40,38 +39,10 @@ namespace Chow.SourceData
         const long DummyHash = -1; // a deleted slot's hash
         const long UncachedHash = -1;
 
-        static readonly List<string> SetMethodNames = new List<string>
-        {
-            AddMethodName,
-            ClearMethodName,
-            CopyMethodName,
-            DifferenceMethodName,
-            DifferenceUpdateMethodName,
-            DiscardMethodName,
-            IntersectionMethodName,
-            IntersectionUpdateMethodName,
-            IsDisjointMethodName,
-            IsSubsetMethodName,
-            IsSupersetMethodName,
-            PopMethodName,
-            RemoveMethodName,
-            SymmetricDifferenceMethodName,
-            SymmetricDifferenceUpdateMethodName,
-            UnionMethodName,
-            UpdateMethodName
-        };
-
-        static readonly List<string> FrozenSetMethodNames = new List<string>
-        {
-            CopyMethodName,
-            DifferenceMethodName,
-            IntersectionMethodName,
-            IsDisjointMethodName,
-            IsSubsetMethodName,
-            IsSupersetMethodName,
-            SymmetricDifferenceMethodName,
-            UnionMethodName
-        };
+        // Two tables, because a frozenset has no method that changes it and the two types name
+        // themselves differently in arity errors.
+        static readonly BuiltInMethodTable SetMethods = CreateMethods(isFrozen: false);
+        static readonly BuiltInMethodTable FrozenSetMethods = CreateMethods(isFrozen: true);
 
         readonly bool _isFrozen;
 
@@ -81,9 +52,6 @@ namespace Chow.SourceData
         int _used; // active slots
         int _finger; // where pop() starts looking
         long _frozenSetHash = UncachedHash;
-
-        // Lazily created on first attribute access; most sets never look up a method.
-        Dictionary<string, SourceValue> _methodCache;
 
         public SourceSet(bool isFrozen)
         {
@@ -170,23 +138,7 @@ namespace Chow.SourceData
             return new SourceSetIterator(this);
         }
 
-        public override SourceValue GetAttribute(SourceValue name)
-        {
-            var methodName = name.ToString();
-            _methodCache = _methodCache ?? new Dictionary<string, SourceValue>();
-
-            if (_methodCache.TryGetValue(methodName, out var method))
-            {
-                return method;
-            }
-
-            method = new SourceValue(GetMethod(methodName));
-            _methodCache[methodName] = method;
-
-            return method;
-        }
-
-        public override List<string> Directory => _isFrozen ? FrozenSetMethodNames : SetMethodNames;
+        protected override BuiltInMethodTable MethodTable => _isFrozen ? FrozenSetMethods : SetMethods;
 
         // set_richcompare's Py_EQ: a set and a frozenset with the same elements are equal.
         public override bool EqualsTo(SourceObject other)
@@ -259,47 +211,85 @@ namespace Chow.SourceData
             return sb.ToString();
         }
 
-        public Func<SourceValue[], SourceValue> GetMethod(string methodName)
+        internal override SourceValue InvokeMethod(int methodId, SourceValue[] args)
         {
-            switch (methodName)
+            switch ((Method)methodId)
             {
-                case AddMethodName:
-                    return AddMethod;
-                case ClearMethodName:
-                    return ClearMethod;
-                case CopyMethodName:
-                    return CopyMethod;
-                case DifferenceMethodName:
-                    return DifferenceMethod;
-                case DifferenceUpdateMethodName:
-                    return DifferenceUpdateMethod;
-                case DiscardMethodName:
-                    return DiscardMethod;
-                case IntersectionMethodName:
-                    return IntersectionMethod;
-                case IntersectionUpdateMethodName:
-                    return IntersectionUpdateMethod;
-                case IsDisjointMethodName:
-                    return IsDisjointMethod;
-                case IsSubsetMethodName:
-                    return IsSubsetMethod;
-                case IsSupersetMethodName:
-                    return IsSupersetMethod;
-                case PopMethodName:
-                    return PopMethod;
-                case RemoveMethodName:
-                    return RemoveMethod;
-                case SymmetricDifferenceMethodName:
-                    return SymmetricDifferenceMethod;
-                case SymmetricDifferenceUpdateMethodName:
-                    return SymmetricDifferenceUpdateMethod;
-                case UnionMethodName:
-                    return UnionMethod;
-                case UpdateMethodName:
-                    return UpdateMethod;
+                case Method.Add:
+                    return AddMethod(args);
+                case Method.Clear:
+                    return ClearMethod();
+                case Method.Copy:
+                    return CopyMethod();
+                case Method.Difference:
+                    return DifferenceMethod(args);
+                case Method.DifferenceUpdate:
+                    return DifferenceUpdateMethod(args);
+                case Method.Discard:
+                    return DiscardMethod(args);
+                case Method.Intersection:
+                    return IntersectionMethod(args);
+                case Method.IntersectionUpdate:
+                    return IntersectionUpdateMethod(args);
+                case Method.IsDisjoint:
+                    return IsDisjointMethod(args);
+                case Method.IsSubset:
+                    return IsSubsetMethod(args);
+                case Method.IsSuperset:
+                    return IsSupersetMethod(args);
+                case Method.Pop:
+                    return PopMethod();
+                case Method.Remove:
+                    return RemoveMethod(args);
+                case Method.SymmetricDifference:
+                    return SymmetricDifferenceMethod(args);
+                case Method.SymmetricDifferenceUpdate:
+                    return SymmetricDifferenceUpdateMethod(args);
+                case Method.Union:
+                    return UnionMethod(args);
+                case Method.Update:
+                    return UpdateMethod(args);
+                default:
+                    return base.InvokeMethod(methodId, args);
+            }
+        }
+
+        // A new method needs a member of Method, a row here, and a case in InvokeMethod. A method
+        // that changes the set goes in the block a frozenset skips: being absent from the frozenset
+        // table is all that keeps a script or a host from calling it on one.
+        static BuiltInMethodTable CreateMethods(bool isFrozen)
+        {
+            var methods = new BuiltInMethodTable(
+                DataTypeNames.GetTypeName(isFrozen ? DataType.FrozenSet : DataType.Set));
+
+            methods.Add(CopyMethodName, (int)Method.Copy, BuiltInArity.NoArguments);
+            methods.Add(DifferenceMethodName, (int)Method.Difference, BuiltInArity.Any);
+            methods.Add(IntersectionMethodName, (int)Method.Intersection, BuiltInArity.Any);
+            methods.Add(IsDisjointMethodName, (int)Method.IsDisjoint, BuiltInArity.OneArgument);
+            methods.Add(IsSubsetMethodName, (int)Method.IsSubset, BuiltInArity.OneArgument);
+            methods.Add(IsSupersetMethodName, (int)Method.IsSuperset, BuiltInArity.OneArgument);
+            methods.Add(SymmetricDifferenceMethodName, (int)Method.SymmetricDifference, BuiltInArity.OneArgument);
+            methods.Add(UnionMethodName, (int)Method.Union, BuiltInArity.Any);
+
+            if (isFrozen)
+            {
+                return methods;
             }
 
-            throw new NotImplementedException($"Method '{methodName}' is not implemented for SourceSet");
+            methods.Add(AddMethodName, (int)Method.Add, BuiltInArity.OneArgument);
+            methods.Add(ClearMethodName, (int)Method.Clear, BuiltInArity.NoArguments);
+            methods.Add(DifferenceUpdateMethodName, (int)Method.DifferenceUpdate, BuiltInArity.Any);
+            methods.Add(DiscardMethodName, (int)Method.Discard, BuiltInArity.OneArgument);
+            methods.Add(IntersectionUpdateMethodName, (int)Method.IntersectionUpdate, BuiltInArity.Any);
+            methods.Add(PopMethodName, (int)Method.Pop, BuiltInArity.NoArguments);
+            methods.Add(RemoveMethodName, (int)Method.Remove, BuiltInArity.OneArgument);
+            methods.Add(
+                SymmetricDifferenceUpdateMethodName,
+                (int)Method.SymmetricDifferenceUpdate,
+                BuiltInArity.OneArgument);
+            methods.Add(UpdateMethodName, (int)Method.Update, BuiltInArity.Any);
+
+            return methods;
         }
 
         /// <summary>CPython's <c>set_update_internal</c>.</summary>
@@ -916,39 +906,34 @@ namespace Chow.SourceData
             }
         }
 
+        // The argument counts are checked against the signatures in CreateMethods before any of
+        // these methods run.
         SourceValue AddMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             Add(args[0]);
             return SourceValue.None;
         }
 
-        SourceValue ClearMethod(SourceValue[] args)
+        SourceValue ClearMethod()
         {
-            ValidateArgumentCount(args, 0);
             ClearInternal();
             return SourceValue.None;
         }
 
         // set.copy builds a new set; frozenset.copy returns the frozenset itself, as CPython does.
-        SourceValue CopyMethod(SourceValue[] args)
+        SourceValue CopyMethod()
         {
-            ValidateArgumentCount(args, 0);
-
             return new SourceValue(_isFrozen ? this : Copy());
         }
 
         SourceValue DiscardMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             Discard(args[0]);
             return SourceValue.None;
         }
 
         SourceValue RemoveMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
-
             if (!Discard(args[0]))
             {
                 throw new SubscriptException(args[0].ToRepresentation());
@@ -958,10 +943,8 @@ namespace Chow.SourceData
         }
 
         // set_pop: takes the first active slot at or after the finger, wrapping around.
-        SourceValue PopMethod(SourceValue[] args)
+        SourceValue PopMethod()
         {
-            ValidateArgumentCount(args, 0);
-
             if (_used == 0)
             {
                 throw new SubscriptException(StringRepresentation.Format(EmptyPopError));
@@ -988,7 +971,7 @@ namespace Chow.SourceData
 
         SourceValue UpdateMethod(SourceValue[] args)
         {
-            foreach (var other in args ?? Array.Empty<SourceValue>())
+            foreach (var other in args)
             {
                 UpdateInternal(other);
             }
@@ -1001,7 +984,7 @@ namespace Chow.SourceData
         {
             var result = Copy();
 
-            foreach (var other in args ?? Array.Empty<SourceValue>())
+            foreach (var other in args)
             {
                 if (!ReferenceEquals(other.ToObject(), this))
                 {
@@ -1020,7 +1003,7 @@ namespace Chow.SourceData
 
         SourceSet IntersectionOfAll(SourceValue[] args)
         {
-            if (args == null || args.Length == 0)
+            if (args.Length == 0)
             {
                 return Copy();
             }
@@ -1045,7 +1028,7 @@ namespace Chow.SourceData
         // set_difference_multi: the first argument through set_difference, the rest as updates.
         SourceValue DifferenceMethod(SourceValue[] args)
         {
-            if (args == null || args.Length == 0)
+            if (args.Length == 0)
             {
                 return new SourceValue(Copy());
             }
@@ -1062,7 +1045,7 @@ namespace Chow.SourceData
 
         SourceValue DifferenceUpdateMethod(SourceValue[] args)
         {
-            foreach (var other in args ?? Array.Empty<SourceValue>())
+            foreach (var other in args)
             {
                 DifferenceUpdate(other);
             }
@@ -1072,13 +1055,11 @@ namespace Chow.SourceData
 
         SourceValue SymmetricDifferenceMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             return new SourceValue(SymmetricDifference(args[0]));
         }
 
         SourceValue SymmetricDifferenceUpdateMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             SymmetricDifferenceUpdate(args[0]);
             return SourceValue.None;
         }
@@ -1086,7 +1067,6 @@ namespace Chow.SourceData
         // set_isdisjoint: iterate the smaller set and look each element up in the larger.
         SourceValue IsDisjointMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             var other = args[0];
 
             if (ReferenceEquals(other.ToObject(), this))
@@ -1133,7 +1113,6 @@ namespace Chow.SourceData
         // set_issubset: a non-set argument is first collected into a set.
         SourceValue IsSubsetMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             var other = args[0];
 
             var otherSet = other.DataType == DataType.Set || other.DataType == DataType.FrozenSet
@@ -1146,7 +1125,6 @@ namespace Chow.SourceData
         // set_issuperset: a set argument checks the reverse subset; anything else is iterated.
         SourceValue IsSupersetMethod(SourceValue[] args)
         {
-            ValidateArgumentCount(args, 1);
             var other = args[0];
 
             if (other.DataType == DataType.Set || other.DataType == DataType.FrozenSet)
@@ -1174,17 +1152,25 @@ namespace Chow.SourceData
             return ContainsEntry(key, PythonHash.Compute(key));
         }
 
-        static void ValidateArgumentCount(SourceValue[] args, int expectedCount)
+        enum Method
         {
-            var actualCount = args?.Length ?? 0;
-
-            if (actualCount == expectedCount)
-            {
-                return;
-            }
-
-            throw new DataTypeException(
-                $"Method requires {expectedCount} arguments, but {actualCount} were provided");
+            Add,
+            Clear,
+            Copy,
+            Difference,
+            DifferenceUpdate,
+            Discard,
+            Intersection,
+            IntersectionUpdate,
+            IsDisjoint,
+            IsSubset,
+            IsSuperset,
+            Pop,
+            Remove,
+            SymmetricDifference,
+            SymmetricDifferenceUpdate,
+            Union,
+            Update
         }
 
         enum EntryState : byte

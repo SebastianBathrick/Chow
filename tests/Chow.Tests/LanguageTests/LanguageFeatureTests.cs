@@ -69,6 +69,12 @@ public class LanguageFeatureTests
     [TestCase("frozenset().intersection_update([1])", "frozenset", "intersection_update")]
     [TestCase("frozenset().difference_update()", "frozenset", "difference_update")]
     [TestCase("{1: 2}.values().isdisjoint([])", "dict_values", "isdisjoint")]
+    [TestCase("[].nope", "list", "nope")]
+    [TestCase("{}.nope", "dict", "nope")]
+    [TestCase("set().nope", "set", "nope")]
+    [TestCase("{}.keys().nope", "dict_keys", "nope")]
+    [TestCase("len.x", "builtin_function_or_method", "x")]
+    [TestCase("[].append.x", "builtin_function_or_method", "x")]
     public void Execute_MissingCollectionMethod_ThrowsAttributeErrorWithPythonMessage(
         string sourceCode, string typeName, string method)
     {
@@ -3585,6 +3591,81 @@ public class LanguageFeatureTests
         yield return new TestCaseData("{1}.difference_update([set()])", "unhashable type: 'set'");
         yield return new TestCaseData("{1}.intersection([[1]])", "unhashable type: 'list'");
 
+        // A built-in function, type or method names its own type.
+        yield return new TestCaseData("len[0]", "'builtin_function_or_method' object is not subscriptable");
+        yield return new TestCaseData("for x in len:\n    pass", "'builtin_function_or_method' object is not iterable");
+        yield return new TestCaseData("for x in [].append:\n    pass", "'builtin_function_or_method' object is not iterable");
+        yield return new TestCaseData("1 in len", "argument of type 'builtin_function_or_method' is not iterable");
+        yield return new TestCaseData("len + 1", "unsupported operand type(s) for +: 'builtin_function_or_method' and 'int'");
+        yield return new TestCaseData("len(len)", "object of type 'builtin_function_or_method' has no len()");
+        yield return new TestCaseData("len(int)", "object of type 'type' has no len()");
+        yield return new TestCaseData("len([].append)", "object of type 'builtin_function_or_method' has no len()");
+        yield return new TestCaseData("abs(len)", "bad operand type for abs(): 'builtin_function_or_method'");
+        yield return new TestCaseData("list(len)", "'builtin_function_or_method' object is not iterable");
+        yield return new TestCaseData("iter(int)", "'type' object is not iterable");
+        yield return new TestCaseData("1()", "'int' object is not callable");
+        yield return new TestCaseData("'x'()", "'str' object is not callable");
+        yield return new TestCaseData("[]()", "'list' object is not callable");
+        yield return new TestCaseData("None()", "'NoneType' object is not callable");
+
+        // The wrong number of arguments to a built-in function or type.
+        yield return new TestCaseData("len()", "len() takes exactly one argument (0 given)");
+        yield return new TestCaseData("len(1, 2)", "len() takes exactly one argument (2 given)");
+        yield return new TestCaseData("abs()", "abs() takes exactly one argument (0 given)");
+        yield return new TestCaseData("round()", "round() missing required argument 'number' (pos 1)");
+        yield return new TestCaseData("round(1, 2, 3)", "round() takes at most 2 arguments (3 given)");
+        yield return new TestCaseData("min()", "min expected at least 1 argument, got 0");
+        yield return new TestCaseData("max()", "max expected at least 1 argument, got 0");
+        yield return new TestCaseData("range()", "range expected at least 1 argument, got 0");
+        yield return new TestCaseData("range(1, 2, 3, 4)", "range expected at most 3 arguments, got 4");
+        yield return new TestCaseData("next()", "next expected at least 1 argument, got 0");
+        yield return new TestCaseData("next(1, 2, 3)", "next expected at most 2 arguments, got 3");
+        yield return new TestCaseData("reversed()", "reversed expected 1 argument, got 0");
+        yield return new TestCaseData("reversed([1], 2)", "reversed expected 1 argument, got 2");
+        yield return new TestCaseData("input(1, 2)", "input expected at most 1 argument, got 2");
+        yield return new TestCaseData("float(1, 2)", "float expected at most 1 argument, got 2");
+        yield return new TestCaseData("bool(1, 2)", "bool expected at most 1 argument, got 2");
+        yield return new TestCaseData("list(1, 2)", "list expected at most 1 argument, got 2");
+        yield return new TestCaseData("dict(1, 2)", "dict expected at most 1 argument, got 2");
+        yield return new TestCaseData("set(1, 2)", "set expected at most 1 argument, got 2");
+        yield return new TestCaseData("frozenset(1, 2)", "frozenset expected at most 1 argument, got 2");
+
+        // Differ from CPython, whose iter, int and str take more arguments, and which has no
+        // clear(). See "Built-in functions" in docs/CPYTHON_DIFFERENCES.md.
+        yield return new TestCaseData("iter()", "iter expected 1 argument, got 0");
+        yield return new TestCaseData("iter([1], 2)", "iter expected 1 argument, got 2");
+        yield return new TestCaseData("int('7', 8)", "int() takes at most 1 argument (2 given)");
+        yield return new TestCaseData("str(1, 2)", "str() takes at most 1 argument (2 given)");
+        yield return new TestCaseData("clear(1)", "clear() takes no arguments (1 given)");
+
+        // The wrong number of arguments to a method of a built-in type.
+        yield return new TestCaseData("[].append()", "list.append() takes exactly one argument (0 given)");
+        yield return new TestCaseData("[].append(1, 2)", "list.append() takes exactly one argument (2 given)");
+        yield return new TestCaseData("[].remove()", "list.remove() takes exactly one argument (0 given)");
+        yield return new TestCaseData("[].clear(1)", "list.clear() takes no arguments (1 given)");
+        yield return new TestCaseData("[].reverse(1)", "list.reverse() takes no arguments (1 given)");
+        yield return new TestCaseData("[].insert()", "insert expected 2 arguments, got 0");
+        yield return new TestCaseData("[].insert(1, 2, 3)", "insert expected 2 arguments, got 3");
+        yield return new TestCaseData("[1].pop(1, 2)", "pop expected at most 1 argument, got 2");
+        yield return new TestCaseData("{}.get()", "get expected at least 1 argument, got 0");
+        yield return new TestCaseData("{}.get(1, 2, 3)", "get expected at most 2 arguments, got 3");
+        yield return new TestCaseData("{}.pop()", "pop expected at least 1 argument, got 0");
+        yield return new TestCaseData("{}.setdefault(1, 2, 3)", "setdefault expected at most 2 arguments, got 3");
+        yield return new TestCaseData("{}.update(1, 2)", "update expected at most 1 argument, got 2");
+        yield return new TestCaseData("{}.clear(1)", "dict.clear() takes no arguments (1 given)");
+        yield return new TestCaseData("{}.keys(1)", "dict.keys() takes no arguments (1 given)");
+        yield return new TestCaseData("{}.values(1)", "dict.values() takes no arguments (1 given)");
+        yield return new TestCaseData("{}.keys().isdisjoint()", "dict_keys.isdisjoint() takes exactly one argument (0 given)");
+        yield return new TestCaseData("set().add()", "set.add() takes exactly one argument (0 given)");
+        yield return new TestCaseData("set().discard()", "set.discard() takes exactly one argument (0 given)");
+        yield return new TestCaseData("set().clear(1)", "set.clear() takes no arguments (1 given)");
+        yield return new TestCaseData("set().copy(1)", "set.copy() takes no arguments (1 given)");
+        yield return new TestCaseData("set().pop(1)", "set.pop() takes no arguments (1 given)");
+        yield return new TestCaseData("set().issubset()", "set.issubset() takes exactly one argument (0 given)");
+        yield return new TestCaseData("{1}.symmetric_difference()", "set.symmetric_difference() takes exactly one argument (0 given)");
+        yield return new TestCaseData("frozenset().copy(1)", "frozenset.copy() takes no arguments (1 given)");
+        yield return new TestCaseData("frozenset().issubset()", "frozenset.issubset() takes exactly one argument (0 given)");
+
         // Instances report their class's name; a class itself is a 'type'.
         yield return new TestCaseData(pointClass + "iter(Point())", "'Point' object is not iterable");
         yield return new TestCaseData(pointClass + "len(Point())", "object of type 'Point' has no len()");
@@ -3822,6 +3903,232 @@ public class LanguageFeatureTests
         new(
             "list(\"ab\") == ['a', 'b']",
             TrueChow
+        ),
+
+        //--- Built-ins as values ---
+
+        new(
+            "str(len)",
+            "<built-in function len>"
+        ),
+
+        // A constructor reads as the class CPython defines it as.
+        new(
+            "str(int)",
+            "<class 'int'>"
+        ),
+
+        new(
+            "str([len, int, abs, list])",
+            "[<built-in function len>, <class 'int'>, <built-in function abs>, <class 'list'>]"
+        ),
+
+        new(
+            "len == len",
+            TrueChow
+        ),
+
+        new(
+            "len is len",
+            TrueChow
+        ),
+
+        new(
+            "len == abs",
+            FalseChow
+        ),
+
+        new(
+            "len != len",
+            FalseChow
+        ),
+
+        new(
+            "bool(len)",
+            TrueChow
+        ),
+
+        new(
+            """
+            f = len
+            f([1, 2, 3])
+            """,
+            3
+        ),
+
+        new(
+            """
+            def apply(fn, x):
+                return fn(x)
+            apply(abs, -4)
+            """,
+            4
+        ),
+
+        new(
+            """
+            fns = [abs, len, str]
+            str(fns[0](-2)) + str(fns[1]('abc')) + fns[2](7)
+            """,
+            "237"
+        ),
+
+        // A built-in is an ordinary variable: reassigning the name leaves the function itself alone.
+        new(
+            """
+            x = len
+            len = 3
+            x([1, 2])
+            """,
+            2
+        ),
+
+        //--- Methods of built-in types as values ---
+
+        // Each read of a method makes a new object, which equals another read from the same object.
+        new(
+            """
+            a = []
+            a.append == a.append
+            """,
+            TrueChow
+        ),
+
+        new(
+            """
+            a = []
+            a.append is a.append
+            """,
+            FalseChow
+        ),
+
+        new(
+            """
+            a = []
+            a.append != a.append
+            """,
+            FalseChow
+        ),
+
+        // Equal lists are still two objects, so their methods differ.
+        new(
+            "[].append == [].append",
+            FalseChow
+        ),
+
+        new(
+            """
+            a = [1]
+            b = [1]
+            a.append == b.append
+            """,
+            FalseChow
+        ),
+
+        new(
+            """
+            a = []
+            b = a
+            a.append == b.append
+            """,
+            TrueChow
+        ),
+
+        new(
+            """
+            a = []
+            a.append == a.pop
+            """,
+            FalseChow
+        ),
+
+        new(
+            """
+            s = set()
+            f = frozenset()
+            s.copy == f.copy
+            """,
+            FalseChow
+        ),
+
+        new(
+            """
+            a = []
+            bool(a.append)
+            """,
+            TrueChow
+        ),
+
+        new(
+            """
+            a = []
+            add = a.append
+            add(1)
+            add(2)
+            str(a)
+            """,
+            "[1, 2]"
+        ),
+
+        new(
+            """
+            a = [3, 1, 2]
+            take = a.pop
+            take()
+            str(a)
+            """,
+            "[3, 1]"
+        ),
+
+        new(
+            """
+            d = {'k': 1}
+            get = d.get
+            get('k') + get('z', 10)
+            """,
+            11
+        ),
+
+        new(
+            """
+            s = set()
+            add = s.add
+            add(4)
+            add(4)
+            len(s)
+            """,
+            1
+        ),
+
+        // A method keeps the object it was read from, whatever the name is bound to later.
+        new(
+            """
+            a = [1, 2]
+            m = a.append
+            a = [9]
+            m(3)
+            str(a)
+            """,
+            "[9]"
+        ),
+
+        // update() with nothing to merge changes nothing.
+        new(
+            """
+            d = {1: 2}
+            d.update()
+            str(d)
+            """,
+            "{1: 2}"
+        ),
+
+        // Differs from CPython, which adds the list's address: "... of list object at 0x...>".
+        new(
+            """
+            a = [1]
+            str(a.append)
+            """,
+            "<built-in method append of list object>"
         ),
 
         // NOTE: Deferred niche built-in syntax/behavior not yet confirmed in Chow:

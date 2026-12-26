@@ -257,6 +257,10 @@ namespace Chow.SourceData
                 case DataType.DictKeys:
                     // Keys views compare like sets: same size and same keys, order ignored.
                     return ((SourceObject)l.ToObject()).EqualsTo((SourceObject)r.ToObject());
+                case DataType.BuiltIn:
+                    // A function or type equals only itself. A bound method equals another read of
+                    // the same method from the same object, which is a different method object.
+                    return ((SourceObject)l.ToObject()).EqualsTo((SourceObject)r.ToObject());
                 case DataType.Range:
                 case DataType.Object:
                 case DataType.DictValues:

@@ -5,8 +5,10 @@ different result under Chow than under CPython, whether Chow doesn't support som
 supports it but behaves differently.
 
 Every example was run through both Chow and CPython 3.11.0 (64-bit, Windows) on 2026-10-17,
-except four rows added and run on 2026-12-25: `//` and `abs()` at the integer limit, float `%`,
-repeating a sequence, and the length of a range.
+except the rows added or changed and run on 2026-12-25: `//` and `abs()` at the integer limit,
+float `%`, repeating a sequence, the length of a range, and the rows that involve a built-in
+function, type or method as a value (hashing one, its repr, attribute and subscript errors on a
+type, `iter` with two arguments, `int` with a base and conversion error messages).
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N`
 suffix is left out.
 
@@ -112,7 +114,7 @@ fail with `NameError` rather than `SyntaxError`.
 | Range equality | `range(3) == range(3)` | `True` | `False` (compares identity) | Bug |
 | Length of a range with more than 2**63 - 1 values | `len(range(-9223372036854775807 - 1, 0, 1))` | `OverflowError: Python int too large to convert to C ssize_t` | `0` | Bug |
 | Repeating a string or list past 2**31 - 1 items, the most a .NET string or list holds | `'a' * 3000000000`, `'ab' * 9223372036854775807` | a 3 GB string when there is memory for it, `OverflowError: repeated string is too long` | `MemoryError` for both | Value model |
-| Hashing ranges, functions, classes and instances | `{range(3): 1}`, `{f: 1}`, `{P(): 1}` | works | `TypeError: unhashable type` | Not supported |
+| Hashing ranges, functions, classes, instances and built-ins | `{range(3): 1}`, `{f: 1}`, `{P(): 1}`, `{len: 1}`, `{int: 1}`, `{[].append: 1}` | works | `TypeError: unhashable type` | Not supported |
 | Containers check identity before `==` | `x = float('nan')` then `[x] == [x]`, `x in [x]` | `True`, `True` | `False`, `False` | Bug |
 | Self-referencing containers | `a = [1]` then `a.append(a)` then `str(a)` or `a == a` | `[1, [...]]`, `True` | **Crashes the host process** with an uncatchable `StackOverflowException`. A dict holding its own `values()` view does the same. | Bug |
 
@@ -145,10 +147,10 @@ Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`,
 |---|---|---|---|---|
 | Other built-ins | `type`, `isinstance`, `sum`, `sorted`, `enumerate`, `zip`, `map`, `filter`, `any`, `all`, `chr`, `ord`, `repr`, `hash`, `id`, `open` | available | `NameError` | Not supported |
 | Keyword arguments to built-ins | `print(1, 2, sep='-')`, `min(a, key=abs)` | works | `SyntaxError` (no keyword arguments anywhere) | Not supported |
-| `iter(callable, sentinel)` | `iter(f, None)` | a `callable_iterator` | `TypeError: iter() takes 1 to 1 arguments` | Not supported |
+| `iter(callable, sentinel)` | `iter(f, None)`, `iter()` | a `callable_iterator`, `TypeError: iter expected at least 1 argument, got 0` | `TypeError: iter expected 1 argument, got 2`, `TypeError: iter expected 1 argument, got 0` | Not supported |
+| `int(x, base)` and `str(bytes, encoding)` | `int('ff', 16)`, `str(1, 2)` | `255`, `TypeError: str() argument 'encoding' must be str, not int` | `TypeError: int() takes at most 1 argument (2 given)`, `TypeError: str() takes at most 1 argument (2 given)` | Not supported |
 | `clear()` | `clear()` | `NameError` | clears the console | By design (Chow-only) |
-| Built-in arity errors | `len()` | `len() takes exactly one argument (0 given)` | `len() takes 1 to 1 arguments` | Bug (wording) |
-| Method arity errors | `{1}.symmetric_difference()`, `[].append()` | `set.symmetric_difference() takes exactly one argument (0 given)` | `Method requires 1 arguments, but 0 were provided` | Bug (wording) |
+| Conversion error messages | `int([])`, `float([])` | `int() argument must be a string, a bytes-like object or a real number, not 'list'`, `float() argument must be a string or a real number, not 'list'` | `Cannot convert list to int`, `Cannot convert list to float` | Bug (wording) |
 
 ## Functions, scope and classes
 
@@ -158,12 +160,12 @@ Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`,
 | Chained comparisons evaluate the middle operand twice | `1 < f() < 3` | calls `f()` once | calls `f()` twice, so its side effects happen twice | Bug |
 | Missing-argument message | `f(1)` for `def f(a, b)` | `f() missing 1 required positional argument: 'b'` | `f() takes 2 positional arguments but 1 were given` | Bug (wording) |
 | Recursion limit | runaway recursion | `RecursionError: maximum recursion depth exceeded` | `RecursionError: maximum recursion depth of 1000 exceeded`. Default limit 1000, as in CPython; configurable through `ChowRunSettings`, and host callbacks count toward it. | By design |
-| Reprs leave out memory addresses and the module | `str(f)`, `str(P())`, `str(P)`, `str(iter([]))` | `<function f at 0x…>`, `<__main__.P object at 0x…>`, `<class '__main__.P'>`, `<list_iterator object at 0x…>` | `<function f>`, `<P object>`, `<class 'P'>`, `<list_iterator object>` | By design |
+| Reprs leave out memory addresses and the module | `str(f)`, `str(P())`, `str(P)`, `str(iter([]))`, `str([].append)` | `<function f at 0x…>`, `<__main__.P object at 0x…>`, `<class '__main__.P'>`, `<list_iterator object at 0x…>`, `<built-in method append of list object at 0x…>` | `<function f>`, `<P object>`, `<class 'P'>`, `<list_iterator object>`, `<built-in method append of list object>` | By design |
 | Dunder methods aren't called | `__str__`, `__eq__`, `__len__`, … | used | ignored: `str(P())` gives `<P object>` | Not supported |
 | Inheritance, `super()`, decorators such as `@classmethod` | `class B(A):`, `super()`, `@classmethod` | works | `SyntaxError` (`super()` raises `NameError`) | Not supported |
-| Class attribute error message | `P.x` | `type object 'P' has no attribute 'x'` | `'P' object has no attribute 'x'` | Bug (wording) |
+| Class attribute error message | `P.x`, `int.x` | `type object 'P' has no attribute 'x'`, `type object 'int' has no attribute 'x'` | `'P' object has no attribute 'x'`, `'type' object has no attribute 'x'` | Bug (wording) |
+| Subscripting a class | `P[0]`, `int[0]` | `type 'P' is not subscriptable`, `type 'int' is not subscriptable` | `'type' object is not subscriptable` for both | Bug (wording) |
 | `is` on numbers and bools compares values | `a = int('1000')` then `a is 1000` | `False` (int caching is a CPython detail) | `True` | By design |
-| Built-in methods are cached per object | `a.append is a.append` | `False` | `True` | By design |
 
 ## Errors
 

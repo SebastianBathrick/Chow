@@ -20,6 +20,7 @@ namespace Chow.SourceData
         DictValues,
         Iterator,
         Set,
-        FrozenSet
+        FrozenSet,
+        BuiltIn
     }
 }

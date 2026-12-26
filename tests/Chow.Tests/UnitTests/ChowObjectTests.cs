@@ -172,6 +172,38 @@ public class ChowObjectTests
         Assert.That(first == second, Is.True);
     }
 
+    [Test]
+    public void GetAttribute_MethodOfAnotherList_ReturnsUnequalValue()
+    {
+        var first = ChowObject.CreateList().GetAttribute("append");
+        var second = ChowObject.CreateList().GetAttribute("append");
+
+        Assert.That(first == second, Is.False);
+    }
+
+    [Test]
+    public void GetAttribute_BuiltInMethod_ReadsAsPythonsBuiltInMethod()
+    {
+        var append = ChowObject.CreateList().GetAttribute("append");
+
+        // CPython adds " at 0x..." before the closing bracket. Chow leaves addresses out.
+        Assert.That(append.ToString(), Is.EqualTo("<built-in method append of list object>"));
+    }
+
+    [TestCase("x = [1]", "list")]
+    [TestCase("x = {1: 2}", "dict")]
+    [TestCase("x = {1: 2}.keys()", "dict_keys")]
+    [TestCase("x = set([1])", "set")]
+    [TestCase("x = frozenset([1])", "frozenset")]
+    public void GetAttribute_UnknownNameOnBuiltInType_ThrowsAttributeError(string sourceCode, string typeName)
+    {
+        var target = RunAndGet(sourceCode, "x");
+
+        var exception = Assert.Throws<AttributeException>(() => target.GetAttribute("nope"));
+
+        Assert.That(exception!.Message, Is.EqualTo($"AttributeError: '{typeName}' object has no attribute 'nope'"));
+    }
+
     #endregion
 
     #region Call Self Method Methods
@@ -195,6 +227,41 @@ public class ChowObjectTests
         dictionary.CallMethod("clear");
 
         Assert.That(dictionary.Length, Is.Zero);
+    }
+
+    [Test]
+    public void CallMethod_UnknownName_ThrowsAttributeError()
+    {
+        var list = ChowObject.CreateList();
+
+        var exception = Assert.Throws<AttributeException>(() => list.CallMethod("nope"));
+
+        Assert.That(exception!.Message, Is.EqualTo("AttributeError: 'list' object has no attribute 'nope'"));
+    }
+
+    // A frozenset has no mutating methods for a host either, so it can't be changed through one.
+    [Test]
+    public void CallMethod_AddOnFrozenSet_ThrowsAttributeErrorAndLeavesItUnchanged()
+    {
+        var frozenSet = RunAndGet("x = frozenset([1])", "x");
+
+        var exception = Assert.Throws<AttributeException>(() => frozenSet.CallMethod("add", 2L));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.Message, Is.EqualTo("AttributeError: 'frozenset' object has no attribute 'add'"));
+            Assert.That(frozenSet.ToString(), Is.EqualTo("frozenset({1})"));
+        });
+    }
+
+    [Test]
+    public void CallMethod_WrongArgumentCount_ThrowsTypeErrorWithPythonMessage()
+    {
+        var list = ChowObject.CreateList();
+
+        var exception = Assert.Throws<DataTypeException>(() => list.CallMethod("append"));
+
+        Assert.That(exception!.Message, Is.EqualTo("TypeError: list.append() takes exactly one argument (0 given)"));
     }
 
     #endregion
@@ -866,6 +933,53 @@ public class ChowObjectTests
         var function = RunAndGet(ScalerSourceCode, "triple");
 
         Assert.Throws<DataTypeException>(() => function.CallSelf(1L, 2L));
+    }
+
+    [Test]
+    public void CallSelf_BuiltInFunction_ReturnsResult()
+    {
+        var abs = RunAndGet("", "abs");
+
+        Assert.That(abs.CallSelf(-5L), Is.EqualTo((ChowObject)5L));
+    }
+
+    [Test]
+    public void CallSelf_BuiltInType_ConstructsValue()
+    {
+        var str = RunAndGet("", "str");
+
+        Assert.That(str.CallSelf(12L), Is.EqualTo((ChowObject)"12"));
+    }
+
+    [Test]
+    public void CallSelf_BuiltInMethodFromGetAttribute_ActsOnItsObject()
+    {
+        var list = ChowObject.CreateList();
+        var append = list.GetAttribute("append");
+
+        append.CallSelf(7L);
+
+        Assert.That(IsSameAtListIndex(list, 0, 7L), Is.True);
+    }
+
+    [Test]
+    public void CallSelf_BuiltInFunctionWithWrongArgumentCount_ThrowsTypeErrorWithPythonMessage()
+    {
+        var len = RunAndGet("", "len");
+
+        var exception = Assert.Throws<DataTypeException>(() => len.CallSelf());
+
+        Assert.That(exception!.Message, Is.EqualTo("TypeError: len() takes exactly one argument (0 given)"));
+    }
+
+    [Test]
+    public void ToString_BuiltInFunctionAndType_ReadAsPythonsDo()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(RunAndGet("", "len").ToString(), Is.EqualTo("<built-in function len>"));
+            Assert.That(RunAndGet("", "int").ToString(), Is.EqualTo("<class 'int'>"));
+        });
     }
 
     // Documents current behaviour: the failure surfaces as the internal DataTypeException rather

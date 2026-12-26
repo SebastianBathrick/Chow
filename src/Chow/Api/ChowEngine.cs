@@ -103,7 +103,7 @@ namespace Chow
 
             if (!previousSettings.HasValue && !settings.ExcludeBuiltIns)
             {
-                AddBuiltInsToScope(scope);
+                BuiltInFunctions.AssignTo(scope);
             }
 
             // Stored on every run, so host calls into the scope's functions use the latest recursion limit.
@@ -119,17 +119,6 @@ namespace Chow
             return srcVal.DataType != DataType.Scope 
                 ? throw new ArgumentException("Value is not a scope", nameof(apiScope)) 
                 : ((SourceScope)srcVal.ToISourceObject()).InternalInternalScope;
-        }
-
-        static void AddBuiltInsToScope(Scope scope)
-        {
-            var invocablesList = BuiltInFunctions.NamedInvocableObjects;
-
-            for(var i = 0; i < invocablesList.Count; i++)
-            {
-                var chowValue = new SourceValue(invocablesList[i].callableObject);
-                scope.AssignVariableValue(invocablesList[i].name, ref chowValue);
-            }
         }
     }
 }
