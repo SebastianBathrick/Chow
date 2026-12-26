@@ -1,4 +1,5 @@
 @page "/"
+@using System.Text
 @using Chow
 @inject IJSRuntime JS
 
@@ -59,40 +60,30 @@
         StateHasChanged();
         await Task.Yield();
 
-        var original = Console.Out;
-        var buffer = new StringWriter();
-        string captured = string.Empty;
+        // print, input and clear use System.Console by default, which has nothing attached in a
+        // browser. A ChowConsole named in the run's settings takes them instead, for this run only.
+        var console = new PageConsole(this);
+        var settings = new ChowRunSettings().WithConsole(console);
         ConsoleSegment? error = null;
         try
         {
-            Console.SetOut(buffer);
-
-            // input() reads from Console by default, which has nothing attached in a browser.
-            // Warm up a fresh scope with built-ins, then override "input" with a popup — this
-            // must happen after the scope's first Run, which is when built-ins are added, otherwise
-            // that Run would clobber the override.
-            var scope = new ChowScope();
-            ChowEngine.Run(string.Empty, scope);
-            scope["input"] = ChowObject.Create((Func<object[], object>)InputOverride);
-
-            ChowEngine.Run(src, scope);
+            ChowEngine.Run(src, new ChowScope(), settings);
         }
-        // ChowException covers every Chow error; Exception also catches a failing host delegate
-        // such as InputOverride, so every failure shows up in the console the same way.
+        // ChowException covers every Chow error; Exception also catches a failing console or host
+        // delegate, so every failure shows up in the console the same way.
         catch (Exception ex)
         {
             error = new ConsoleSegment(ex.Message, IsError: true);
         }
         finally
         {
-            Console.SetOut(original); // always restore, even on throw
-            captured = buffer.ToString();
             _isRunning = false;
         }
 
-        if (captured.Length > 0)
+        // What the run printed, up to the error if there was one.
+        if (console.Output.Length > 0)
         {
-            _console.Add(new ConsoleSegment(captured.TrimEnd('\n', '\r'), IsError: false));
+            _console.Add(new ConsoleSegment(console.Output.TrimEnd('\n'), IsError: false));
         }
 
         if (error is not null)
@@ -101,11 +92,34 @@
         }
     }
 
-    object InputOverride(object[] args)
+    // This page as Chow's console. Only Write has to be overridden: without ReadLine, input()
+    // returns an empty string, and without Clear, clear() does nothing.
+    sealed class PageConsole(Home page) : ChowConsole
     {
-        var prompt = args.Length > 0 && args[0] != null ? args[0].ToString() : string.Empty;
-        var js = (IJSInProcessRuntime)JS;
-        return js.Invoke<string>("prompt", prompt) ?? string.Empty;
+        readonly StringBuilder _output = new();
+
+        public string Output => _output.ToString();
+
+        // print passes its whole line in one call, ending with "\n".
+        public override void Write(string text)
+        {
+            _output.Append(text);
+        }
+
+        // input() hands over its prompt, so it can go in the browser's popup instead of the output.
+        // A cancelled popup returns null, which input() gives the script as an empty string.
+        public override string? ReadLine(string prompt)
+        {
+            var js = (IJSInProcessRuntime)page.JS;
+            return js.Invoke<string>("prompt", prompt);
+        }
+
+        // clear() empties the console pane: what this run has printed, and earlier runs' output.
+        public override void Clear()
+        {
+            _output.Clear();
+            page._console.Clear();
+        }
     }
 
     void ClearCode()

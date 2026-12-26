@@ -115,6 +115,36 @@ public class BuiltInSignatureTests
         Assert.That(signature.QualifiedName, Is.EqualTo("len"));
     }
 
+    [Test]
+    public void UsesConsole_NewSignature_IsFalse()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(new BuiltInSignature("len", BuiltInArity.OneArgument).UsesConsole, Is.False);
+            Assert.That(new BuiltInSignature("pop", BuiltInArity.Expected, 0, 1, "list").UsesConsole, Is.False);
+        });
+    }
+
+    // input(1, 2)
+    [Test]
+    public void ForConsoleFunction_ReturnsMarkedCopyWithTheSameNamesAndLimits()
+    {
+        var signature = new BuiltInSignature("input", BuiltInArity.Expected, 0, 1);
+
+        var marked = signature.ForConsoleFunction();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(marked.UsesConsole, Is.True);
+            Assert.That(signature.UsesConsole, Is.False);
+            Assert.That(marked.Name, Is.EqualTo("input"));
+            Assert.That(marked.QualifiedName, Is.EqualTo("input"));
+            Assert.DoesNotThrow(() => marked.ThrowIfArityMismatch(0));
+            Assert.DoesNotThrow(() => marked.ThrowIfArityMismatch(1));
+        });
+        AssertArityError(marked, 2, "input expected at most 1 argument, got 2");
+    }
+
     // A ranged arity can't say what its limits are, so leaving them out is a mistake in the
     // interpreter and not something a script can cause.
     [TestCase(nameof(BuiltInArity.Expected))]

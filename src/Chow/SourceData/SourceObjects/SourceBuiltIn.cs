@@ -8,9 +8,11 @@ namespace Chow.SourceData
     /// </summary>
     /// <remarks>
     /// The VM calls a built-in directly, without the bracket it puts around a host delegate
-    /// (<c>CallStack.EnterHostCall</c> and <c>ExitHostCall</c>), because no built-in runs Chow
-    /// code. One that ever does, such as a <c>key</c> function passed to <c>min</c>, has to be
-    /// called inside that bracket so the recursion limit keeps counting.
+    /// (<c>CallStack.EnterHostCall</c> and <c>ExitHostCall</c>), because it runs no code that
+    /// could call back into Chow. The exception is a <see cref="SourceBuiltInConsoleFunction"/>
+    /// given a console the host wrote. A built-in that ever calls a Chow function itself, such as
+    /// a <c>key</c> function passed to <c>min</c>, has to be called inside that bracket too, so
+    /// the recursion limit keeps counting.
     /// </remarks>
     abstract class SourceBuiltIn : SourceObject
     {
@@ -44,6 +46,17 @@ namespace Chow.SourceData
             }
 
             return Call(allArgs);
+        }
+
+        /// <summary>
+        /// Runs the built-in for a caller that has already checked the argument count against
+        /// <see cref="Signature"/>, as the VM has: it reads the signature once for that and for
+        /// <see cref="BuiltInSignature.UsesConsole"/>. Anything else goes through <c>Call</c>.
+        /// </summary>
+        /// <param name="args">The arguments of the call. Never null.</param>
+        public SourceValue CallChecked(SourceValue[] args)
+        {
+            return Invoke(args);
         }
 
         /// <summary>

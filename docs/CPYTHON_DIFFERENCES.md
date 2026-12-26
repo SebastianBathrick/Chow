@@ -8,7 +8,8 @@ Every example was run through both Chow and CPython 3.11.0 (64-bit, Windows) on 
 except the rows added or changed and run on 2026-12-25: `//` and `abs()` at the integer limit,
 float `%`, repeating a sequence, the length of a range, and the rows that involve a built-in
 function, type or method as a value (hashing one, its repr, attribute and subscript errors on a
-type, `iter` with two arguments, `int` with a base and conversion error messages).
+type, `iter` with two arguments, `int` with a base and conversion error messages) and `input()`
+at the end of input.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N`
 suffix is left out.
 
@@ -149,7 +150,8 @@ Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`,
 | Keyword arguments to built-ins | `print(1, 2, sep='-')`, `min(a, key=abs)` | works | `SyntaxError` (no keyword arguments anywhere) | Not supported |
 | `iter(callable, sentinel)` | `iter(f, None)`, `iter()` | a `callable_iterator`, `TypeError: iter expected at least 1 argument, got 0` | `TypeError: iter expected 1 argument, got 2`, `TypeError: iter expected 1 argument, got 0` | Not supported |
 | `int(x, base)` and `str(bytes, encoding)` | `int('ff', 16)`, `str(1, 2)` | `255`, `TypeError: str() argument 'encoding' must be str, not int` | `TypeError: int() takes at most 1 argument (2 given)`, `TypeError: str() takes at most 1 argument (2 given)` | Not supported |
-| `clear()` | `clear()` | `NameError` | clears the console | By design (Chow-only) |
+| `clear()` | `clear()` | `NameError` | clears the run's console | By design (Chow-only) |
+| `input()` at the end of input | `input()` with nothing left to read | `EOFError: EOF when reading a line` | returns `''` | By design |
 | Conversion error messages | `int([])`, `float([])` | `int() argument must be a string, a bytes-like object or a real number, not 'list'`, `float() argument must be a string or a real number, not 'list'` | `Cannot convert list to int`, `Cannot convert list to float` | Bug (wording) |
 
 ## Functions, scope and classes

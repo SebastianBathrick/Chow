@@ -61,6 +61,14 @@ namespace Chow.Interpreter.VM
         /// <summary>Source line number associated with the current frame's pointer.</summary>
         public int CurrentLineNum => CurrFrame.CurrentLineNum;
 
+        /// <summary>
+        /// The console <c>print</c>, <c>input</c> and <c>clear</c> act on while this call stack
+        /// runs. Like the recursion limit it comes from the module scope's settings and is fixed
+        /// for this call stack's lifetime, so a function defined under another scope still prints
+        /// to the console of the run that called it.
+        /// </summary>
+        public ChowConsole Console { get; }
+
         StackFrame CurrFrame
         {
             get;
@@ -81,7 +89,10 @@ namespace Chow.Interpreter.VM
 
             // A host call into a callee that carries no scope (e.g. a class) has no module scope,
             // and a scope that was never run has no settings, so both fall back to the defaults.
-            _maxRecursionDepth = (moduleScope?.RunSettings ?? default(ChowRunSettings)).MaxRecursionDepth;
+            var settings = moduleScope?.RunSettings ?? default(ChowRunSettings);
+
+            _maxRecursionDepth = settings.MaxRecursionDepth;
+            Console = settings.Console;
             _callerDepth = t_hostCallerDepth;
         }
 

@@ -1,26 +1,23 @@
-using System;
 using Chow.SourceData;
 
 namespace Chow.StandardLibrary.BuiltIns
 {
-    /// <summary>Python's <c>input()</c>, read from <see cref="Console"/>.</summary>
-    sealed class BuiltInInput : SourceBuiltInFunction
+    /// <summary>Python's <c>input()</c>, read from the run's <see cref="ChowConsole"/>.</summary>
+    sealed class BuiltInInput : SourceBuiltInConsoleFunction
     {
         const string Name = "input";
 
-        public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1);
-
-        protected override SourceValue Invoke(SourceValue[] args)
+        public BuiltInInput() : base(new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1))
         {
-            // If there is an argument, then that is considered a prompt
-            if (args.Length != 0)
-            {
-                // The prompt will not end the line
-                Console.Write(args[0].ToString());
-            }
+        }
 
-            var input = Console.ReadLine() ?? string.Empty;
+        protected override SourceValue Invoke(ChowConsole console, SourceValue[] args)
+        {
+            // If there is an argument, then that is considered a prompt. The console shows it.
+            var prompt = args.Length != 0 ? args[0].ToString() : string.Empty;
+
+            // A console at the end of its input returns null.
+            var input = console.ReadLine(prompt) ?? string.Empty;
             return new SourceValue(input);
         }
     }

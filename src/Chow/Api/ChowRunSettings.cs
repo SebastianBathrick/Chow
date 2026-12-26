@@ -5,12 +5,12 @@ namespace Chow
     /// <summary>
     /// Settings for a <see cref="ChowEngine"/> <c>Run</c> call. The default value
     /// (<c>default(ChowRunSettings)</c> or <c>new ChowRunSettings()</c>) includes the built-in
-    /// functions and limits recursion to <see cref="DefaultMaxRecursionDepth"/>. Use the
-    /// <c>With</c> methods to change a setting.
+    /// functions, limits recursion to <see cref="DefaultMaxRecursionDepth"/> and uses
+    /// <see cref="ChowConsole.Default"/>. Use the <c>With</c> methods to change a setting.
     /// <para>
     /// A scope's first run decides whether it has the built-in functions, and later runs on the
-    /// same scope must make the same choice. The recursion limit can change between runs, and calls
-    /// the host makes into the scope's functions use the limit from its most recent run.
+    /// same scope must make the same choice. The recursion limit and the console can change between
+    /// runs, and calls the host makes into the scope's functions use those of its most recent run.
     /// </para>
     /// </summary>
     public readonly struct ChowRunSettings
@@ -25,6 +25,9 @@ namespace Chow
         // explicit 0 means no limit.
         readonly int? _maxRecursionDepth;
 
+        // Null until set, so default(ChowRunSettings) means ChowConsole.Default.
+        readonly ChowConsole _console;
+
         /// <summary>
         /// Whether the built-in functions are left out of the scope. <see langword="false"/> by
         /// default, so the built-in functions are available.
@@ -38,10 +41,18 @@ namespace Chow
         /// </summary>
         public int MaxRecursionDepth => _maxRecursionDepth ?? DefaultMaxRecursionDepth;
 
-        ChowRunSettings(int? maxRecursionDepth, bool excludeBuiltIns)
+        /// <summary>
+        /// The console that <c>print</c>, <c>input</c> and <c>clear</c> use during the run,
+        /// whichever scope the code calling them was defined in. Defaults to
+        /// <see cref="ChowConsole.Default"/>, the console of the host's process.
+        /// </summary>
+        public ChowConsole Console => _console ?? ChowConsole.Default;
+
+        ChowRunSettings(int? maxRecursionDepth, bool excludeBuiltIns, ChowConsole console)
         {
             _maxRecursionDepth = maxRecursionDepth;
             ExcludeBuiltIns = excludeBuiltIns;
+            _console = console;
         }
 
         /// <summary>Returns a copy of these settings with a different recursion limit.</summary>
@@ -58,7 +69,7 @@ namespace Chow
                     nameof(maxRecursionDepth), maxRecursionDepth, "The recursion limit cannot be negative.");
             }
 
-            return new ChowRunSettings(maxRecursionDepth, ExcludeBuiltIns);
+            return new ChowRunSettings(maxRecursionDepth, ExcludeBuiltIns, _console);
         }
 
         /// <summary>Returns a copy of these settings that includes or excludes the built-in functions.</summary>
@@ -66,7 +77,28 @@ namespace Chow
         /// <returns>The new settings.</returns>
         public ChowRunSettings WithExcludeBuiltIns(bool excludeBuiltIns = true)
         {
-            return new ChowRunSettings(_maxRecursionDepth, excludeBuiltIns);
+            return new ChowRunSettings(_maxRecursionDepth, excludeBuiltIns, _console);
+        }
+
+        /// <summary>
+        /// Returns a copy of these settings that sends <c>print</c>, <c>input</c> and <c>clear</c>
+        /// to <paramref name="console"/> instead of the console of the host's process.
+        /// </summary>
+        /// <param name="console">
+        /// The console to use, such as <see cref="ChowConsole.Null"/> to discard output, one made
+        /// by <see cref="ChowConsole.Create"/>, or the host's own subclass of
+        /// <see cref="ChowConsole"/>.
+        /// </param>
+        /// <returns>The new settings.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="console"/> is null.</exception>
+        public ChowRunSettings WithConsole(ChowConsole console)
+        {
+            if (console == null)
+            {
+                throw new ArgumentNullException(nameof(console));
+            }
+
+            return new ChowRunSettings(_maxRecursionDepth, ExcludeBuiltIns, console);
         }
     }
 }

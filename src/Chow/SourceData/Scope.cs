@@ -13,11 +13,38 @@ namespace Chow.SourceData
     {
         readonly Dictionary<string, SourceValue> _varMap;
 
+        // Null until this scope's first run. The settings are kept in an object of their own
+        // because a scope is made for every function call and only the one a run executes
+        // against is ever given any: a call's scope carries this one null reference, not the
+        // settings themselves.
+        RunSettingsHolder _runSettings;
+
         /// <summary>
         /// The settings of the most recent run against this scope, or <c>null</c> if it has never
         /// been run. Only meaningful on a module-level scope.
         /// </summary>
-        public ChowRunSettings? RunSettings { get; set; }
+        public ChowRunSettings? RunSettings
+        {
+            get
+            {
+                return _runSettings == null ? (ChowRunSettings?)null : _runSettings.Value;
+            }
+            set
+            {
+                if (!value.HasValue)
+                {
+                    _runSettings = null;
+                    return;
+                }
+
+                if (_runSettings == null)
+                {
+                    _runSettings = new RunSettingsHolder();
+                }
+
+                _runSettings.Value = value.Value;
+            }
+        }
 
         /// <summary>The number of variables bound in this scope. Does not consult <see cref="Parent"/>.</summary>
         public int Count => _varMap.Count;
@@ -70,6 +97,11 @@ namespace Chow.SourceData
         public bool TryGetVariableValue(string name, out SourceValue value)
         {
             return _varMap.TryGetValue(name, out value);
+        }
+
+        sealed class RunSettingsHolder
+        {
+            public ChowRunSettings Value { get; set; }
         }
     }
 }

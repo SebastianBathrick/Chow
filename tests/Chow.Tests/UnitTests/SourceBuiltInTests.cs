@@ -65,6 +65,23 @@ public class SourceBuiltInTests
         });
     }
 
+    // The VM decides how to call a built-in from its signature alone, so the mark there has to
+    // agree with the class: print, input and clear take the run's console and nothing else does.
+    [Test]
+    public void All_SignatureUsesConsole_ExactlyForTheConsoleFunctions()
+    {
+        Assert.Multiple(() =>
+        {
+            foreach (var builtIn in BuiltInFunctions.All)
+            {
+                var name = builtIn.Signature.Name;
+
+                Assert.That(builtIn.Signature.UsesConsole, Is.EqualTo(builtIn is SourceBuiltInConsoleFunction), name);
+                Assert.That(builtIn.Signature.UsesConsole, Is.EqualTo(name is "print" or "input" or "clear"), name);
+            }
+        });
+    }
+
     // clear() is Chow's own, so its row has no CPython value: it reads as the other functions do.
     [TestCase("print", "<built-in function print>", "builtin_function_or_method")]
     [TestCase("input", "<built-in function input>", "builtin_function_or_method")]
@@ -274,6 +291,24 @@ public class SourceBuiltInTests
                             Assert.Fail($"{typeName}.{name} with {argumentCount} arguments: {exception}");
                         }
                     }
+                }
+            }
+        });
+    }
+
+    // A method runs on its receiver and never on the console, so the VM must not hand it one.
+    [Test]
+    public void TryGetMethod_EveryMethodOfEveryType_DoesNotUseConsole()
+    {
+        Assert.Multiple(() =>
+        {
+            foreach (var typeName in ReceiverTypeNames)
+            {
+                var receiver = CreateReceiver(typeName);
+
+                foreach (var name in receiver.Directory)
+                {
+                    Assert.That(GetMethod(receiver, name).Signature.UsesConsole, Is.False, $"{typeName}.{name}");
                 }
             }
         });

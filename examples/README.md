@@ -6,4 +6,4 @@ This folder contains example projects demonstrating how developers can implement
 
 ## Projects
 
-- [`Chow.Examples.Blazor/Chow.Examples.Blazor.csproj`](Chow.Examples.Blazor/Chow.Examples.Blazor.csproj) — A Blazor WebAssembly code editor for writing and running Chow source in the browser. Shows capturing `print` output, surfacing Chow exceptions, and overriding the `input` built-in with a native browser prompt popup.
+- [`Chow.Examples.Blazor/Chow.Examples.Blazor.csproj`](Chow.Examples.Blazor/Chow.Examples.Blazor.csproj) — A Blazor WebAssembly code editor for writing and running Chow source in the browser. Shows a `ChowConsole` that sends `print` to the page, `input` to a native browser prompt popup and `clear` to the page's console, and surfacing Chow exceptions.

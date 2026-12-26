@@ -61,6 +61,33 @@ namespace Chow.SourceData
             _maximum = maximum;
         }
 
+        BuiltInSignature(BuiltInSignature signature, bool usesConsole)
+        {
+            Name = signature.Name;
+            QualifiedName = signature.QualifiedName;
+            _arity = signature._arity;
+            _minimum = signature._minimum;
+            _maximum = signature._maximum;
+            UsesConsole = usesConsole;
+        }
+
+        /// <summary>
+        /// Whether the built-in acts on the run's console, and so is a
+        /// <see cref="SourceBuiltInConsoleFunction"/> that the VM calls with that console. It is
+        /// kept on the signature because the VM already reads the signature on every call, to
+        /// check the argument count: asking the built-in itself would be one more step there.
+        /// </summary>
+        public bool UsesConsole { get; }
+
+        /// <summary>
+        /// Returns a copy of this signature whose <see cref="UsesConsole"/> is set. Only
+        /// <see cref="SourceBuiltInConsoleFunction"/> calls this.
+        /// </summary>
+        public BuiltInSignature ForConsoleFunction()
+        {
+            return new BuiltInSignature(this, true);
+        }
+
         /// <summary>The name a script uses: <c>len</c>, <c>append</c>.</summary>
         public string Name { get; }
 

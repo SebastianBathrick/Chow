@@ -199,6 +199,46 @@ ChowEngine.Run("x = 1 + 2", new ChowScope(), settings);
 
 Exceeding the recursion limit raises `RecursionError: maximum recursion depth of 5000 exceeded`. A scope's first run decides whether it has built-ins, so later runs on the same scope must pass the same `ExcludeBuiltIns` value.
 
+**Redirect `print`, `input` and `clear`:**
+
+```csharp
+using Chow;
+
+var output = new StringWriter();
+var settings = new ChowRunSettings().WithConsole(ChowConsole.Create(output));
+
+ChowEngine.Run("print('Hello', 'world')", new ChowScope(), settings);
+Console.Write(output.ToString()); // Hello world
+```
+
+A run uses `ChowConsole.Default`, the process's `Console.Out` and `Console.In`, unless its settings name another console. `ChowConsole.Null` discards output, and `ChowConsole.Create` also accepts a `TextReader` for `input` to read. To send output somewhere of your own, such as a game's log or a web page, derive from `ChowConsole`:
+
+```csharp
+using Chow;
+
+var console = new ListConsole();
+var settings = new ChowRunSettings().WithConsole(console);
+
+ChowEngine.Run("print('Hello', input('Name? '))", new ChowScope(), settings);
+Console.WriteLine(console.Lines[0]); // Hello Linus
+
+sealed class ListConsole : ChowConsole
+{
+    public List<string> Lines { get; } = new List<string>();
+
+    // print passes its whole line in one call, ending with "\n".
+    public override void Write(string text) => Lines.Add(text.TrimEnd('\n'));
+
+    // Optional: what input() returns. Without it, input() writes its prompt and returns "".
+    public override string ReadLine(string prompt) => "Linus";
+
+    // Optional: what clear() does. Without it, clear() does nothing.
+    public override void Clear() => Lines.Clear();
+}
+```
+
+Everything a run prints goes to that run's console, including what a function defined in another scope prints.
+
 **Handle errors:**
 
 ```csharp

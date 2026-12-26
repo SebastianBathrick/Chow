@@ -739,11 +739,22 @@ namespace Chow.Interpreter.VM
                 return StayAtInstruction;
             }
 
-            // A built-in function, type or method. It checks its own argument count, and it runs no
-            // Chow code, so it needs none of the bracketing a host delegate gets below.
+            // A built-in function, type or method. It runs no Chow code, so it needs none of the
+            // bracketing a host delegate gets below. print, input and clear are the exception when
+            // the run's console is one the host wrote.
             if (calleeValue.DataType == DataType.BuiltIn)
             {
-                _valStack.Push(((SourceBuiltIn)calleeValue.ToObject()).Call(args));
+                var builtIn = (SourceBuiltIn)calleeValue.ToObject();
+
+                // Read once, for the argument count and for which way to call the built-in. Both a
+                // type test and a flag stored on the built-in were measured and cost more: the
+                // test in time on every built-in call, the flag in the size of every method object.
+                var signature = builtIn.Signature;
+                signature.ThrowIfArityMismatch(argCount);
+
+                _valStack.Push(signature.UsesConsole
+                    ? CallConsoleFunction((SourceBuiltInConsoleFunction)builtIn, args)
+                    : builtIn.CallChecked(args));
                 return GoToNextInstruction;
             }
 
@@ -774,6 +785,32 @@ namespace Chow.Interpreter.VM
         static bool IsClosure(SourceValue calleeValue)
         {
             return calleeValue.DataType == DataType.Function;
+        }
+
+        // Runs print, input or clear against the console of this run.
+        SourceValue CallConsoleFunction(SourceBuiltInConsoleFunction consoleFunction, SourceValue[] args)
+        {
+            var console = _callStack.Console;
+
+            // One of the library's own consoles: called as any other built-in is.
+            if (!console.IsHostCode)
+            {
+                return consoleFunction.CallChecked(console, args);
+            }
+
+            // A console the host wrote may call back into Chow, which has to keep counting this
+            // call stack's frames. The bracket is skipped above because it is not free: around
+            // every print it cost 16 to 25 ns on Mono, .NET Framework and WebAssembly.
+            _callStack.EnterHostCall();
+
+            try
+            {
+                return consoleFunction.CallChecked(console, args);
+            }
+            finally
+            {
+                _callStack.ExitHostCall();
+            }
         }
 
         /// <summary>

@@ -1,19 +1,21 @@
-using System;
 using Chow.SourceData;
 
 namespace Chow.StandardLibrary.BuiltIns
 {
-    /// <summary>Clears the console. Chow's own: CPython has no <c>clear()</c>.</summary>
-    sealed class BuiltInClear : SourceBuiltInFunction
+    /// <summary>
+    /// Clears the run's <see cref="ChowConsole"/>. Chow's own: CPython has no <c>clear()</c>.
+    /// </summary>
+    sealed class BuiltInClear : SourceBuiltInConsoleFunction
     {
         const string Name = "clear";
 
-        public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.NoArguments);
-
-        protected override SourceValue Invoke(SourceValue[] args)
+        public BuiltInClear() : base(new BuiltInSignature(Name, BuiltInArity.NoArguments))
         {
-            Console.Clear();
+        }
+
+        protected override SourceValue Invoke(ChowConsole console, SourceValue[] args)
+        {
+            console.Clear();
             return SourceValue.None;
         }
     }
