@@ -275,7 +275,7 @@ Both derive from `ChowException`, so catching it handles any Chow error. Each er
 
 ## Testing
 
-Chow is fuzz tested against real Python. Each run generates 14,000 random programs using dicts, sets, ints and floats, runs them through both Chow and CPython 3.11, and requires the same results. More than 2,700 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
+Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 14,000 random programs using dicts, sets, ints and floats, runs them through both, and requires the same results. More than 2,700 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
 
 ## Benchmarks
 
