@@ -99,15 +99,28 @@ public class LocalSlotTableTests
         Assert.That(VirtualMachine.Compile("x = 1").LocalSlots, Is.Null);
     }
 
+    // Module code runs in the scope that holds its names, so it neither walks up the scopes nor looks
+    // for the module scope.
     [Test]
-    public void Compile_ModuleNames_UseTheGlobalInstructions()
+    public void Compile_ModuleNames_UseTheCurrentScopeDirectly()
     {
         var codes = VirtualMachine.Compile("x = 1\nx").Instructions.Select(instr => instr.Code).ToList();
 
+        Assert.That(codes, Does.Contain(OperationCode.AssignLocal));
+        Assert.That(codes, Does.Contain(OperationCode.PushModuleValue));
+        Assert.That(codes, Does.Not.Contain(OperationCode.PushVariableValue));
+        Assert.That(codes, Does.Not.Contain(OperationCode.PushGlobalValue));
+    }
+
+    [Test]
+    public void Compile_GlobalInFunction_UsesTheGlobalInstructions()
+    {
+        var codes = CompileFunction("def f():\n    global x\n    x = 1\n    return x")
+            .Instructions.Select(instr => instr.Code).ToList();
+
         Assert.That(codes, Does.Contain(OperationCode.AssignGlobal));
         Assert.That(codes, Does.Contain(OperationCode.PushGlobalValue));
-        Assert.That(codes, Does.Not.Contain(OperationCode.AssignLocal));
-        Assert.That(codes, Does.Not.Contain(OperationCode.PushVariableValue));
+        Assert.That(codes, Does.Not.Contain(OperationCode.PushModuleValue));
     }
 
     [TestCase(LocalSlotTable.MaxSlots, true)]

@@ -1,4 +1,5 @@
 using Chow;
+using Chow.Interpreter.Exceptions;
 
 namespace Chow.Tests.UnitTests;
 
@@ -82,4 +83,151 @@ public class ChowScopeTests
             Assert.That(scope.IsScope, Is.True);
         });
     }
+
+    #region Functions Called From Another Scope
+
+    // The expected values are what CPython 3.11 gives when the library is a module of its own and the
+    // caller imports it.
+    const string LibrarySource =
+        """
+        count = 0
+
+        def bump():
+            global count
+            count = count + 1
+            return count
+
+        def make_fresh():
+            global fresh
+            fresh = 99
+
+        class Recorder:
+            def record(self):
+                global count
+                count = count + 10
+                return count
+
+        recorder = Recorder()
+
+        def outer():
+            def inner():
+                global count
+                count = count + 100
+                return count
+            return inner()
+
+        def run_twice(callback):
+            bump()
+            return str([callback(), callback()])
+
+        n = 5
+
+        def read_early():
+            def inner():
+                nonlocal n
+                return n
+            result = inner()
+            n = 1
+            return result
+        """;
+
+    [TestCase("bump()", 1L)]
+    [TestCase("recorder.record()", 10L)]
+    [TestCase("outer()", 100L)]
+    public void Global_FunctionFromAnotherScope_UsesTheScopeItWasDefinedIn(string call, long expected)
+    {
+        var library = RunLibrary();
+        var caller = ShareWith(library, "bump", "recorder", "outer");
+
+        ChowObject result = ChowEngine.Run($"count = 1000\n{call}", caller);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo((ChowObject)expected));
+            Assert.That(library["count"], Is.EqualTo((ChowObject)expected));
+            Assert.That(caller["count"], Is.EqualTo((ChowObject)1000L));
+        });
+    }
+
+    [Test]
+    public void Global_CallerHasNoSuchVariable_StillFindsIt()
+    {
+        var library = RunLibrary();
+        var caller = ShareWith(library, "bump");
+
+        ChowEngine.Run("bump()\nbump()", caller);
+
+        Assert.That(library["count"], Is.EqualTo((ChowObject)2L));
+        Assert.Throws<UndefinedNameException>(() => ChowEngine.Run("count", caller));
+    }
+
+    [Test]
+    public void Global_NewVariable_IsMadeInTheScopeTheFunctionWasDefinedIn()
+    {
+        var library = RunLibrary();
+        var caller = ShareWith(library, "make_fresh");
+
+        ChowEngine.Run("make_fresh()", caller);
+
+        Assert.That(library["fresh"], Is.EqualTo((ChowObject)99L));
+        Assert.Throws<UndefinedNameException>(() => ChowEngine.Run("fresh", caller));
+    }
+
+    // Goes from the caller's code into the library's and back, so each call has to switch scopes.
+    [Test]
+    public void Global_CallbackFromTheCaller_EachFunctionUsesItsOwnScope()
+    {
+        var library = RunLibrary();
+        var caller = ShareWith(library, "run_twice");
+
+        ChowObject result = ChowEngine.Run(
+            """
+            count = 1000
+            def bump_caller():
+                global count
+                count = count + 1
+                return count
+            run_twice(bump_caller)
+            """,
+            caller);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ToString(), Is.EqualTo("[1001, 1002]"));
+            Assert.That(library["count"], Is.EqualTo((ChowObject)1L));
+            Assert.That(caller["count"], Is.EqualTo((ChowObject)1002L));
+        });
+    }
+
+    // The library has a module-level `n`, which `nonlocal` must not reach.
+    [Test]
+    public void Nonlocal_NotYetAssigned_DoesNotFindTheModuleVariable()
+    {
+        var library = RunLibrary();
+        var caller = ShareWith(library, "read_early");
+
+        Assert.Throws<UndefinedNameException>(() => ChowEngine.Run("read_early()", library));
+        Assert.Throws<UndefinedNameException>(() => ChowEngine.Run("read_early()", caller));
+    }
+
+    static ChowScope RunLibrary()
+    {
+        var library = new ChowScope();
+        ChowEngine.Run(LibrarySource, library);
+        return library;
+    }
+
+    static ChowScope ShareWith(ChowScope library, params string[] names)
+    {
+        var caller = new ChowScope();
+
+        foreach (var name in names)
+        {
+            caller[name] = library[name];
+        }
+
+        return caller;
+    }
+
+    #endregion
 }

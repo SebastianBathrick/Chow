@@ -72,21 +72,14 @@ namespace Chow.Interpreter
         /// <summary>
         /// Finds the module scope a Chow callable was defined under by walking its captured scope
         /// chain to the root. A call made from the host has no surrounding frame to inherit one
-        /// from, and it is what <c>global</c> inside the body resolves against.
+        /// from, and its settings give the call its recursion limit and console.
         /// </summary>
         /// <returns>
         /// The module scope, or <c>null</c> for callees that carry no scope, such as host delegates.
         /// </returns>
         static Scope FindModuleScope(ref SourceValue func)
         {
-            var scope = (func.ToObject() as SourceFunction)?.Enclosing;
-
-            while (scope?.Parent != null)
-            {
-                scope = scope.Parent;
-            }
-
-            return scope;
+            return (func.ToObject() as SourceFunction)?.Enclosing?.FindRoot();
         }
     }
 }

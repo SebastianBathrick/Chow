@@ -162,6 +162,9 @@ namespace Chow.Interpreter.VM
                     case OperationCode.AssignGlobal:
                         ExecuteAssignGlobal(instr.Operand);
                         break;
+                    case OperationCode.PushModuleValue:
+                        ExecutePushModuleValue(instr.Operand);
+                        break;
                     case OperationCode.PushGlobalValue:
                         ExecutePushGlobalValue(instr.Operand);
                         break;
@@ -450,6 +453,18 @@ namespace Chow.Interpreter.VM
             var assignVal = _valStack.Pop();
 
             _callStack.AssignToGlobal(name, ref assignVal);
+        }
+
+        void ExecutePushModuleValue(int operand)
+        {
+            var varName = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
+
+            if (!_callStack.TryGetModuleValue(varName, out var varValue))
+            {
+                throw new UndefinedNameException(varName, _callStack.CurrentLineNum);
+            }
+
+            _valStack.Push(varValue);
         }
 
         void ExecutePushGlobalValue(int operand)

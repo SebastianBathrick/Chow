@@ -832,6 +832,31 @@ public class ChowObjectTests
         Assert.That(scope["tally"], Is.EqualTo((ChowObject)10L));
     }
 
+    // A class carries no scope of its own, so the module scope has to come from its __init__.
+    [Test]
+    public void CallSelf_ClassWhoseInitializerUsesGlobal_ResolvesAgainstModuleScope()
+    {
+        var scope = new ChowScope();
+
+        ChowEngine.Run(
+            """
+            made = 0
+
+            class Ticket:
+                def __init__(self, step):
+                    global made
+                    made = made + step
+                    self.number = made
+            """,
+            scope);
+
+        ChowObject ticketClass = scope["Ticket"];
+        ticketClass.CallSelf(2L);
+
+        Assert.That(ticketClass.CallSelf(3L).GetAttribute("number"), Is.EqualTo((ChowObject)5L));
+        Assert.That(scope["made"], Is.EqualTo((ChowObject)5L));
+    }
+
     [Test]
     public void Call_MethodWithWrongArgumentCount_ThrowsDataTypeException()
     {

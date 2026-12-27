@@ -266,7 +266,7 @@ namespace Chow.Interpreter.Compilation
              * Variable semantics have been verified by SemanticAnalysis between parsing and
              * compilation. The Resolution stamp on this node selects which opcode is emitted:
              * Local → AssignLocalSlot when the name has a slot and AssignLocal when it doesn't,
-             * Global → AssignGlobal (which is every name in a module), NonLocal → AssignNonLocal.
+             * Global → AssignGlobal in a function and AssignLocal in a module, NonLocal → AssignNonLocal.
              *
              * [HOW VARIABLE ASSIGNMENTS WORK]
              *
@@ -282,7 +282,8 @@ namespace Chow.Interpreter.Compilation
              *    current frame's scope, so no name is involved and step 3 is a store into that slot.
              *
              * 3. Routes the assign through CallStack to the scope selected by the opcode: the current frame's scope
-             *    for Local, the module scope for Global, or the nearest enclosing function scope for NonLocal.
+             *    for AssignLocal, the module scope the code was defined in for AssignGlobal, or the nearest enclosing
+             *    function scope for AssignNonLocal.
              */
 
             CompileTargetNode(assignStatementNode.Expression);
@@ -772,12 +773,17 @@ namespace Chow.Interpreter.Compilation
             return resolution == ScopeType.Local && _localSlots != null && _localSlots.TryGetSlot(name, out slot);
         }
 
-        static OperationCode GetScopeAssignOpCode(ScopeType resolution)
+        // A module's own names are its globals, and its code runs in the scope that holds them. So it
+        // uses that scope directly, and only `global` in a function pays to find the module scope.
+        // Without this, top-level loops were 5 to 9% slower on WebAssembly.
+        bool IsModuleCode => !(_root is FunctionNode);
+
+        OperationCode GetScopeAssignOpCode(ScopeType resolution)
         {
             switch (resolution)
             {
                 case ScopeType.Global:
-                    return OperationCode.AssignGlobal;
+                    return IsModuleCode ? OperationCode.AssignLocal : OperationCode.AssignGlobal;
                 case ScopeType.NonLocal:
                     return OperationCode.AssignNonLocal;
                 default:
@@ -786,12 +792,12 @@ namespace Chow.Interpreter.Compilation
 
         }
 
-        static OperationCode GetScopeReadOpCode(ScopeType resolution)
+        OperationCode GetScopeReadOpCode(ScopeType resolution)
         {
             switch (resolution)
             {
                 case ScopeType.Global:
-                    return OperationCode.PushGlobalValue;
+                    return IsModuleCode ? OperationCode.PushModuleValue : OperationCode.PushGlobalValue;
                 case ScopeType.NonLocal:
                     return OperationCode.PushNonLocalValue;
                 default:

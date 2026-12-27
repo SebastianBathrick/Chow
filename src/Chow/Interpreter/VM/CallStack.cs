@@ -52,12 +52,6 @@ namespace Chow.Interpreter.VM
         /// <summary>The current frame's scope. Captured by <c>PushNewSourceFunction</c> at runtime.</summary>
         public Scope CurrentScope => CurrFrame.Scope;
 
-        /// <summary>
-        /// The module-level scope (the bottom of every LEGB chain). Future <c>global</c>-targeted ops
-        /// route directly here.
-        /// </summary>
-        public Scope ModuleScope => _moduleLvl.Scope;
-
         /// <summary>Source line number associated with the current frame's pointer.</summary>
         public int CurrentLineNum => CurrFrame.CurrentLineNum;
 
@@ -74,6 +68,11 @@ namespace Chow.Interpreter.VM
             get;
             set;
         }
+
+        // The module-level scope the running code was defined in, which `global` names. It isn't
+        // always the scope this call stack was made for: a function can be called from another scope
+        // than its own.
+        Scope GlobalScope => CurrFrame.Scope.FindRoot();
 
         /// <summary>Creates a call stack rooted at a single module frame.</summary>
         /// <param name="moduleBytecodeChunk">The compiled bytecode for the module being executed.</param>
@@ -109,21 +108,31 @@ namespace Chow.Interpreter.VM
         }
 
         /// <summary>
-        /// Binds <paramref name="name"/> to <paramref name="value"/> directly in the module scope,
-        /// bypassing the current frame's local scope. Used by the <c>global</c>-targeted opcodes.
+        /// Binds <paramref name="name"/> to <paramref name="value"/> directly in the module scope the
+        /// running code was defined in, bypassing the current frame's local scope. Used by the
+        /// <c>global</c>-targeted opcodes.
         /// </summary>
         public void AssignToGlobal(string name, ref SourceValue value)
         {
-            ModuleScope.AssignVariableValue(name, ref value);
+            GlobalScope.AssignVariableValue(name, ref value);
         }
 
         /// <summary>
-        /// Reads <paramref name="name"/> directly from the module scope, bypassing any local or
-        /// enclosing scopes. Used by the <c>global</c>-targeted read opcode.
+        /// Reads <paramref name="name"/> from the current frame's scope and no other. Only for module
+        /// code, whose frame runs in the module scope itself.
+        /// </summary>
+        public bool TryGetModuleValue(string name, out SourceValue value)
+        {
+            return CurrFrame.Scope.TryGetVariableValue(name, out value);
+        }
+
+        /// <summary>
+        /// Reads <paramref name="name"/> directly from the module scope the running code was defined
+        /// in, bypassing any local or enclosing scopes. Used by the <c>global</c>-targeted read opcode.
         /// </summary>
         public bool TryGetGlobal(string name, out SourceValue value)
         {
-            return ModuleScope.TryGetVariableValue(name, out value);
+            return GlobalScope.TryGetVariableValue(name, out value);
         }
 
         /// <summary>
@@ -146,7 +155,8 @@ namespace Chow.Interpreter.VM
         /// </summary>
         public SourceValue GetNonlocal(string name)
         {
-            for (var s = CurrFrame.Scope.Parent; s != null && !ReferenceEquals(s, _moduleLvl.Scope); s = s.Parent)
+            // The scope with no parent is the module scope.
+            for (var s = CurrFrame.Scope.Parent; s?.Parent != null; s = s.Parent)
             {
                 if (s.TryGetVariableValue(name, out var value))
                 {
@@ -157,12 +167,11 @@ namespace Chow.Interpreter.VM
             throw new UndefinedNameException(name, NoLineNumber);
         }
 
-        // Walks ParentOrNull from CurrFrame.Scope upward, stopping before the module scope
-        // (compared by reference against _moduleLvl.Scope), and returns the first scope that
-        // defines `name`. Throws UndefinedNameException if none does.
+        // Walks up from CurrFrame.Scope, stopping before the module scope (the one with no parent),
+        // and returns the first scope that defines `name`. Throws UndefinedNameException if none does.
         Scope FindNonlocalScope(string name)
         {
-            for (var s = CurrFrame.Scope.Parent; s != null && !ReferenceEquals(s, _moduleLvl.Scope); s = s.Parent)
+            for (var s = CurrFrame.Scope.Parent; s?.Parent != null; s = s.Parent)
             {
                 if (s.TryGetVariableValue(name, out _))
                 {

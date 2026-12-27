@@ -107,6 +107,22 @@ namespace Chow.SourceData
             _slots = slotTable.Count == 0 ? Array.Empty<SourceValue>() : new SourceValue[slotTable.Count];
         }
 
+        /// <summary>
+        /// The scope at the top of the chain, which is this one when it has no <see cref="Parent"/>.
+        /// For the scope of a function call it is the module-level scope the function was defined in.
+        /// </summary>
+        public Scope FindRoot()
+        {
+            var scope = this;
+
+            while (scope.Parent != null)
+            {
+                scope = scope.Parent;
+            }
+
+            return scope;
+        }
+
         #region Slot Methods
 
         /// <summary>
