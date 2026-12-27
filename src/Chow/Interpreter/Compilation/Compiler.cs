@@ -295,6 +295,17 @@ namespace Chow.Interpreter.Compilation
 
         void CompileReturnStatement(ReturnStatementNode returnStatementNode)
         {
+            // `return` leaves every loop it is inside, so the iterator each enclosing `for` keeps on
+            // the stack is discarded, or the caller would find it among its own values. This comes
+            // before the returned value is compiled, which leaves that value on top.
+            foreach (var loopContext in _loopContextStack)
+            {
+                if (loopContext.HasIteratorOnStack)
+                {
+                    _bytecodeChunk.Add(OperationCode.Pop, returnStatementNode.LineNumber);
+                }
+            }
+
             if (returnStatementNode.Expression != null)
             {
                 CompileTargetNode(returnStatementNode.Expression);

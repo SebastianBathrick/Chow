@@ -4272,6 +4272,165 @@ public class LanguageFeatureTests
             new("hi Ann!")
         ),
 
+        // Returning from inside a `for` discards the loop's iterator. In each of these a leftover iterator
+        // would end up among the values of the expression that made the call.
+        new(
+            """
+            def f():
+                for i in [7, 8]:
+                    return i
+            1 + f()
+            """,
+            new(8)
+        ),
+
+        // Every enclosing `for` has one, not only the innermost.
+        new(
+            """
+            def f():
+                for i in [7]:
+                    for j in [8]:
+                        return j
+            1 + f()
+            """,
+            new(9)
+        ),
+
+        new(
+            """
+            def f():
+                for i in [1]:
+                    while True:
+                        for j in [2]:
+                            return i + j
+            str([0, f()])
+            """,
+            new("[0, 3]")
+        ),
+
+        // A `while` keeps nothing on the stack, so there is nothing to discard.
+        new(
+            """
+            def f():
+                i = 7
+                while True:
+                    return i
+            1 + f()
+            """,
+            new(8)
+        ),
+
+        new(
+            """
+            def f():
+                for i in [1]:
+                    return
+            str([0, f()])
+            """,
+            new("[0, None]")
+        ),
+
+        // By the time a `for` runs its `else`, it has discarded its own iterator.
+        new(
+            """
+            def f():
+                for i in [1]:
+                    pass
+                else:
+                    return 4
+            str([0, f()])
+            """,
+            new("[0, 4]")
+        ),
+
+        new(
+            """
+            def f():
+                for i in [1, 2]:
+                    for j in [3]:
+                        pass
+                    else:
+                        return i + j
+            str([0, f()])
+            """,
+            new("[0, 4]")
+        ),
+
+        // The loop around a `def` belongs to the code that runs the `def`, not to the function.
+        new(
+            """
+            r = []
+            for k in [1, 2]:
+                def g():
+                    return k
+                r.append(1 + g())
+            str(r)
+            """,
+            new("[2, 3]")
+        ),
+
+        new(
+            """
+            r = []
+            for k in [1, 2]:
+                class P:
+                    def m(self):
+                        for j in [k]:
+                            return j
+                r.append(1 + P().m())
+            str(r)
+            """,
+            new("[2, 3]")
+        ),
+
+        new(
+            """
+            class Box:
+                def __init__(self, items):
+                    for item in items:
+                        self.first = item
+                        return
+            str([0, Box([5, 6]).first])
+            """,
+            new("[0, 5]")
+        ),
+
+        new(
+            """
+            def depth(n):
+                for i in [n]:
+                    if i > 0:
+                        return 1 + depth(i - 1)
+                return 0
+            10 + depth(3)
+            """,
+            new(13)
+        ),
+
+        new(
+            """
+            def first(items):
+                for item in items:
+                    return item
+            def pair(a, b):
+                return str(a) + str(b)
+            pair(first([1, 2]), first([3, 4])) + str(max(1, first([7])))
+            """,
+            new("137")
+        ),
+
+        new(
+            """
+            def first(items):
+                for item in items:
+                    return item
+            x = [1, 2]
+            x[0] = first([7, 8])
+            str(x)
+            """,
+            new("[7, 2]")
+        ),
+
         // NOTE: Deferred niche function syntax not yet confirmed in Chow:
         // lambda, decorators, variadic/keyword-only parameters, and advanced nonlocal edge patterns.
     ];
