@@ -32,6 +32,48 @@ except Exception as x:
 sys.stdout.write(f"{s['log'] if 'log' in s else ''}|||{m}")
 """
 
+# A program with lines like these holds several sources: the modules and packages it can import, and
+# the scripts to run one after another in the same scope. run_chow.ps1 splits it the same way.
+MODULE_MARK = "#### module "
+PACKAGE_MARK = "#### package "
+SCRIPT_MARK = "#### script"
+
+# Imports the modules from memory, so that like Chow's they have no file. Clearing each loader, which
+# has done its work by then, keeps it out of the module's repr.
+CPYTHON_MODULE_RUNNER = """\
+import sys
+from importlib.machinery import ModuleSpec
+modules, scripts = {}, []
+for line in sys.stdin.read().splitlines(keepends=True):
+    if line.startswith('#### '):
+        kind, name = (line.split() + [''])[1:3]
+        source = []
+        if kind == 'script':
+            scripts.append(source)
+        else:
+            modules[name] = kind == 'package', source
+    else:
+        source.append(line)
+class Loader:
+    def find_spec(self, name, path=None, target=None):
+        return ModuleSpec(name, self, is_package=modules[name][0]) if name in modules else None
+    def create_module(self, spec):
+        return None
+    def exec_module(self, module):
+        module.__spec__.loader = None
+        exec(compile(''.join(modules[module.__name__][1]), module.__name__, 'exec'), module.__dict__)
+sys.meta_path.insert(0, Loader())
+s = {'__name__': '__main__'}
+errors = []
+for script in scripts:
+    try:
+        exec(''.join(script), s)
+        errors.append('')
+    except Exception as x:
+        errors.append(f'{type(x).__name__}: {x}' if str(x) else type(x).__name__)
+sys.stdout.write(f"{s['log'] if 'log' in s else ''}|||{'; '.join(errors)}")
+"""
+
 
 def cpython_env() -> dict[str, str]:
     # Chow orders sets as CPython does with string-hash randomization off. Never pass -I or -E:
@@ -56,7 +98,8 @@ def run_cpython(programs: list[str], python: str) -> list[str]:
 
     def run(source: str) -> str:
         # -s keeps user site-packages, and whatever they import at startup, out of the process.
-        done = subprocess.run([python, "-s", "-c", CPYTHON_RUNNER], input=source.encode("utf-8"),
+        runner = CPYTHON_MODULE_RUNNER if source.startswith("#### ") else CPYTHON_RUNNER
+        done = subprocess.run([python, "-s", "-c", runner], input=source.encode("utf-8"),
                               capture_output=True, env=env)
         if done.returncode != 0:
             return f"<CPython runner failed: {done.stderr.decode('utf-8', 'replace').strip()}>"

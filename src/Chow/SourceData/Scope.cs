@@ -31,45 +31,50 @@ namespace Chow.SourceData
         // can't be told apart from None.
         ulong _assignedSlots;
 
-        // Null until this scope's first run. The settings are kept in an object of their own
-        // because a scope is made for every function call and only the one a run executes
-        // against is ever given any: a call's scope carries this one null reference, not the
-        // settings themselves.
-        RunSettingsHolder _runSettings;
+        // What only a module-level scope has: null until it is run or takes part in an import. It is
+        // kept in an object of its own because a scope is made for every function call, so that a
+        // call's scope carries this one null reference and nothing else.
+        ModuleLevelData _moduleLevel;
 
         /// <summary>
         /// The settings of the most recent run against this scope, or <c>null</c> if it has never
-        /// been run. Only meaningful on a module-level scope.
+        /// been run. An imported module has those of the program that imported it. Only meaningful on
+        /// a module-level scope.
         /// </summary>
         public ChowRunSettings? RunSettings
         {
             get
             {
-                return _runSettings == null ? (ChowRunSettings?)null : _runSettings.Value;
+                if (_moduleLevel?.SettingsSource != null)
+                {
+                    return _moduleLevel.SettingsSource.RunSettings;
+                }
+
+                return _moduleLevel != null && _moduleLevel.HasRunSettings
+                    ? _moduleLevel.RunSettings
+                    : (ChowRunSettings?)null;
             }
             set
             {
-                if (!value.HasValue)
-                {
-                    _runSettings = null;
-                    return;
-                }
-
-                if (_runSettings == null)
-                {
-                    _runSettings = new RunSettingsHolder();
-                }
-
-                _runSettings.Value = value.Value;
-                _runSettings.HasBuiltIns = !value.Value.ExcludeBuiltIns;
+                var moduleLevel = GetOrCreateModuleLevelData();
+                moduleLevel.RunSettings = value.GetValueOrDefault();
+                moduleLevel.HasRunSettings = value.HasValue;
+                moduleLevel.SettingsSource = null;
+                moduleLevel.HasBuiltIns = value.HasValue && !value.Value.ExcludeBuiltIns;
             }
         }
 
         /// <summary>
         /// Whether code defined in this scope can use the built-in functions. False until the scope's
-        /// first run. Only meaningful on a module-level scope.
+        /// first run or import. Only meaningful on a module-level scope.
         /// </summary>
-        public bool HasBuiltIns => _runSettings != null && _runSettings.HasBuiltIns;
+        public bool HasBuiltIns => _moduleLevel != null && _moduleLevel.HasBuiltIns;
+
+        /// <summary>
+        /// What this scope needs for imports, or <see langword="null"/> if it isn't a module and has had
+        /// none added to it.
+        /// </summary>
+        public ModuleState ModuleState => _moduleLevel?.ModuleState;
 
         /// <summary>The number of variables bound in this scope. Does not consult <see cref="Parent"/>.</summary>
         public int Count => HasSlots ? CountAssignedSlots() : _varMap.Count;
@@ -129,6 +134,66 @@ namespace Chow.SourceData
 
             return scope;
         }
+
+        #region Module Methods
+
+        /// <summary>Returns <see cref="ModuleState"/>, creating it if this scope has none yet.</summary>
+        public ModuleState GetOrCreateModuleState()
+        {
+            var moduleLevel = GetOrCreateModuleLevelData();
+            return moduleLevel.ModuleState ?? (moduleLevel.ModuleState = new ModuleState());
+        }
+
+        /// <summary>
+        /// Gives this module the settings of the program importing it, unless it already has some. They
+        /// are shared, so it keeps up with the settings of that program's later runs.
+        /// </summary>
+        /// <param name="importer">The module-level scope of the code that imports this module.</param>
+        public void ShareRunSettings(Scope importer)
+        {
+            var moduleLevel = GetOrCreateModuleLevelData();
+
+            if (moduleLevel.HasRunSettings || moduleLevel.SettingsSource != null)
+            {
+                return;
+            }
+
+            moduleLevel.SettingsSource = importer._moduleLevel?.SettingsSource ?? importer;
+            moduleLevel.HasBuiltIns = importer.HasBuiltIns;
+        }
+
+        /// <summary>Copies the variables, for <see cref="RestoreVariables"/>. Not for a scope with slots.</summary>
+        public Dictionary<string, SourceValue> CopyVariables()
+        {
+            return new Dictionary<string, SourceValue>(_varMap);
+        }
+
+        /// <summary>
+        /// Puts the variables back to what they were when <see cref="CopyVariables"/> returned
+        /// <paramref name="variables"/>.
+        /// </summary>
+        public void RestoreVariables(Dictionary<string, SourceValue> variables)
+        {
+            _varMap.Clear();
+
+            foreach (var variable in variables)
+            {
+                _varMap.Add(variable.Key, variable.Value);
+            }
+        }
+
+        /// <summary>Unbinds <paramref name="name"/>, if it is bound. Not for a scope with slots.</summary>
+        public void RemoveVariable(string name)
+        {
+            _varMap.Remove(name);
+        }
+
+        ModuleLevelData GetOrCreateModuleLevelData()
+        {
+            return _moduleLevel ?? (_moduleLevel = new ModuleLevelData());
+        }
+
+        #endregion
 
         #region Slot Methods
 
@@ -260,12 +325,19 @@ namespace Chow.SourceData
 
         #endregion
 
-        sealed class RunSettingsHolder
+        sealed class ModuleLevelData
         {
-            public ChowRunSettings Value { get; set; }
+            public ChowRunSettings RunSettings { get; set; }
 
-            // Kept beside the settings because every use of a built-in asks for it, and Value copies
-            // them all.
+            public bool HasRunSettings { get; set; }
+
+            // The scope whose settings an imported module uses in place of its own.
+            public Scope SettingsSource { get; set; }
+
+            public ModuleState ModuleState { get; set; }
+
+            // Kept beside the settings because every use of a built-in asks for it, and reading
+            // RunSettings copies them all.
             public bool HasBuiltIns { get; set; }
         }
     }

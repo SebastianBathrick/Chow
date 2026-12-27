@@ -11,6 +11,8 @@ namespace Chow.Interpreter.Compilation
 {
     sealed class Compiler
     {
+        const string ReturnOutsideFunction = "'return' outside function";
+
         // The chunk being built. It becomes a BytecodeChunk only once this compiler has finished.
         readonly BytecodeChunkBuilder _bytecodeChunk;
         readonly Stack<LoopContext> _loopContextStack;
@@ -57,12 +59,25 @@ namespace Chow.Interpreter.Compilation
                 throw new InvalidOperationException();
             }
 
-            foreach (var statement in ((BlockNode)treeRoot.Block).Statements)
+            var statements = ((BlockNode)treeRoot.Block).Statements;
+
+            foreach (var statement in statements)
             {
                 CompileTargetNode(statement);
             }
 
+            _bytecodeChunk.Docstring = FindDocstring(statements);
             return _bytecodeChunk.Build();
+        }
+
+        // A string on its own as the first statement documents the module.
+        static string FindDocstring(List<Node> statements)
+        {
+            return statements.Count != 0
+                && statements[0] is ExpressionStatementNode firstStatement
+                && firstStatement.Expression is LiteralNode literal
+                    ? literal.Value as string
+                    : null;
         }
 
         BytecodeChunk CompileFunctionBody()
@@ -176,6 +191,12 @@ namespace Chow.Interpreter.Compilation
                     break;
                 case PassStatementNode _:
                     // `pass` does nothing by definition.
+                    break;
+                case ImportStatementNode importNode:
+                    CompileImport(importNode);
+                    break;
+                case FromImportStatementNode fromImportNode:
+                    CompileFromImport(fromImportNode);
                     break;
                 default:
                     throw new UnreachableException(nameof(CompileTargetNode));
@@ -295,8 +316,73 @@ namespace Chow.Interpreter.Compilation
                 assignStatementNode.LineNumber);
         }
 
+        void CompileImport(ImportStatementNode importNode)
+        {
+            var line = importNode.LineNumber;
+
+            foreach (var module in importNode.Modules)
+            {
+                AddNameOperation(OperationCode.ImportModule, line, module.Name);
+
+                // The statement assigns the module it asked for if it has no package in its name, and
+                // starts from the outermost one if it has.
+                var names = module.Name.Split('.');
+
+                if (names.Length > 1)
+                {
+                    _bytecodeChunk.Add(OperationCode.Pop, line);
+                    AddNameOperation(OperationCode.ImportModule, line, names[0]);
+
+                    // CPython reads `import a.b as c` as an attribute of a, not as the module a.b, which
+                    // differs once a script has assigned something else to a.b.
+                    for (var i = 1; module.Alias != null && i < names.Length; i++)
+                    {
+                        AddNameOperation(OperationCode.ImportFrom, line, names[i]);
+                    }
+                }
+
+                AddVariableAssign(module.VariableName, module.Resolution, line);
+            }
+        }
+
+        void CompileFromImport(FromImportStatementNode fromImportNode)
+        {
+            var line = fromImportNode.LineNumber;
+
+            AddNameOperation(OperationCode.ImportModule, line, fromImportNode.ModuleName);
+
+            // Every name that is a module is loaded before the first name is assigned.
+            foreach (var importedName in fromImportNode.Names)
+            {
+                AddNameOperation(OperationCode.ImportSubmodule, line, importedName.Name);
+            }
+
+            for (var i = 0; i < fromImportNode.Names.Count; i++)
+            {
+                // ImportFrom takes the module off the stack. It is loaded by now, so this only pushes it.
+                if (i != 0)
+                {
+                    AddNameOperation(OperationCode.ImportModule, line, fromImportNode.ModuleName);
+                }
+
+                var importedName = fromImportNode.Names[i];
+                AddNameOperation(OperationCode.ImportFrom, line, importedName.Name);
+                AddVariableAssign(importedName.VariableName, importedName.Resolution, line);
+            }
+        }
+
+        void AddNameOperation(OperationCode code, int line, string name)
+        {
+            _bytecodeChunk.Add(code, line, _bytecodeChunk.RegisterVariableName(name));
+        }
+
         void CompileReturnStatement(ReturnStatementNode returnStatementNode)
         {
+            if (IsModuleCode)
+            {
+                throw SyntaxException.FromMessage(ReturnOutsideFunction, returnStatementNode.LineNumber);
+            }
+
             // `return` leaves every loop it is inside, so the iterator each enclosing `for` keeps on
             // the stack is discarded, or the caller would find it among its own values. This comes
             // before the returned value is compiled, which leaves that value on top.

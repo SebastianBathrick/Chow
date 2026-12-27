@@ -28,6 +28,7 @@ The following is a list of features already implemented in Chow.
 - Interoperable .NET and Chow objects and variables.
 - Separate, managed Chow scopes (e.g., variables, functions, etc.).
 - .NET delegate calls in Chow.
+- Modules and packages made in .NET, with no files needed, for Chow code to import.
 
 ### Data Types
 
@@ -82,6 +83,12 @@ The following is a list of features already implemented in Chow.
 - Not supported: inheritance, `super()`, decorators such as `@classmethod`/`@staticmethod`, and
   dunder dispatch (`__str__`, `__eq__`, `__len__`)
 
+### Modules
+- import a.b as c, and from a import b as c, anywhere in the code except a class body
+- Packages, packages in packages, and modules that import each other
+- A module's code runs once, the first time it is imported
+- Not supported: import *, relative imports, and Python's standard library
+
 ### Lists
 - Indexing, negative indices, slicing (a[1:5:2]), assignment, iteration
 - Methods: append, insert, pop, remove, reverse, clear
@@ -122,7 +129,7 @@ The following is a list of features already implemented in Chow.
 Install via NuGet:
 
 ```
-dotnet add package Chow --prerelease
+dotnet add package Chow
 ```
 
 **Run a snippet:**
@@ -176,6 +183,54 @@ var scope = new ChowScope();
 scope["greet"] = ChowObject.Create((object name) => $"Greetings {name}.");
 
 ChowEngine.Run("print(greet(\"Linus\"))", scope); // Greetings Linus.
+```
+
+**Give Chow code modules to import:**
+
+```csharp
+using Chow;
+
+var player = new ChowModule();
+player["health"] = 100;
+
+var unity = new ChowModule();
+unity.AddFunction("log", text => Console.WriteLine(text.ToString()));
+
+var combat = new ChowModule(ChowEngine.Compile("""
+    import unity
+    from game import player
+
+    def attack(damage):
+        player.health = player.health - damage
+        unity.log(f'health is {player.health}')
+    """));
+
+var game = new ChowPackage("game");
+game["player"] = player;    // game.player
+game["combat"] = combat;    // game.combat
+
+var scope = new ChowScope();
+scope["game"] = game;
+scope["unity"] = unity;
+
+ChowEngine.Run("from game import combat\ncombat.attack(30)", scope); // health is 70
+Console.WriteLine(player["health"].ToString());                     // 70
+```
+
+A module is a scope, so the host sets and reads its variables the same way, and scripts see them as attributes. Assigning a module to a variable of a scope or a package makes it available under that name. Scripts don't see it until they import it. An `import` looks in the outermost scope that the module it's in was added to, which is how `combat` finds `unity`.
+
+A module's code runs the first time it is imported, and everything that imports the module shares its variables. For a separate copy, make another `ChowModule` from the same `ChowProgram`. Imported modules use the settings of the run that imports them first.
+
+A package can also be a program. `ChowEngine.Run(package)` runs the package's own code and then its `__main__` module, as `python -m package` does:
+
+```csharp
+using Chow;
+
+var game = new ChowPackage("game");
+game["player"] = new ChowModule(ChowEngine.Compile("health = 100"));
+game["__main__"] = new ChowModule(ChowEngine.Compile("from game import player\nplayer.health"));
+
+Console.WriteLine(ChowEngine.Run(game).ToString()); // 100
 ```
 
 **Compile once, run many times:**
@@ -282,11 +337,11 @@ catch (RuntimeException ex)
 }
 ```
 
-Both derive from `ChowException`, so catching it handles any Chow error. Each error also exposes its `ErrorName` (e.g. `ZeroDivisionError`) and `LineNumber`.
+Both derive from `ChowException`, so catching it handles any Chow error. Each error also exposes its `ErrorName` (e.g. `ZeroDivisionError`) and `LineNumber`. If it occurred in an imported module, `ModuleName` says which, and the message ends like `on line 4 in game.combat`.
 
 ## Testing
 
-Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 14,000 random programs using dicts, sets, ints and floats, runs them through both, and requires the same results. More than 2,700 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
+Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 16,000 random programs using dicts, sets, ints, floats and modules, runs them through both, and requires the same results. More than 2,900 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
 
 ## Benchmarks
 

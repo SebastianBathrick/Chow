@@ -26,6 +26,57 @@ namespace Chow.Interpreter
             result = processor.Execute();
         }
         
+        /// <summary>
+        /// Runs the code of <paramref name="module"/>, whether or not it has been imported, and then its
+        /// <c>__main__</c> module if it is a package with one, as <c>python -m</c> does.
+        /// </summary>
+        /// <param name="module">The module to run.</param>
+        /// <param name="result">
+        /// The value of the last expression statement of the last of the two to have any code.
+        /// </param>
+        public static void RunModule(SourceScope module, out SourceValue result)
+        {
+            result = SourceValue.None;
+
+            var state = module.InternalInternalScope.ModuleState;
+
+            if (state.Program != null)
+            {
+                var statusBefore = state.Status;
+                var statusAfter = statusBefore;
+
+                // The modules it imports may import it in turn, and have to get it as it is.
+                state.Status = ModuleStatus.Importing;
+                module.SetDocstring();
+
+                try
+                {
+                    Run(state.Program, module.InternalInternalScope, out result);
+
+                    // A host function can run a module whose import hasn't finished yet.
+                    if (statusBefore != ModuleStatus.Importing)
+                    {
+                        statusAfter = ModuleStatus.Imported;
+                    }
+                }
+                finally
+                {
+                    state.Status = statusAfter;
+                }
+            }
+
+            var mainModule = module.FindMainModule();
+            var mainProgram = mainModule?.InternalInternalScope.ModuleState.Program;
+
+            if (mainProgram != null)
+            {
+                // It doesn't count as imported: CPython runs the module again for `import package.__main__`.
+                mainModule.SetMainModuleName(state.FullName);
+                mainModule.SetDocstring();
+                Run(mainProgram, mainModule.InternalInternalScope, out result);
+            }
+        }
+
         public static void RunFunctionCall(ref SourceValue func, out SourceValue returnVal, SourceValue[] args)
         {
             // Built-in functions and methods (len, list.append and friends) run no Chow code, so

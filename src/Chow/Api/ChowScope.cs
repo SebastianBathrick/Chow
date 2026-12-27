@@ -1,3 +1,6 @@
+using System;
+using Chow.SourceData;
+
 namespace Chow
 {
     /// <summary>
@@ -8,7 +11,9 @@ namespace Chow
     public class ChowScope : IChowObject
     {
         /// <summary>
-        /// The number of variables defined in the scope. The built-in functions aren't among them.
+        /// The number of variables defined in the scope. The built-in functions aren't among them, nor
+        /// are modules that no script has imported yet. A module's <c>__name__</c> and the rest of its
+        /// metadata are variables like any other.
         /// </summary>
         public int Length => WrappedObject.Length;
 
@@ -43,6 +48,10 @@ namespace Chow
         /// of a built-in function, such as <c>max</c>, takes its place in this scope. The built-in
         /// functions themselves aren't variables of the scope: run a built-in's name, as in
         /// <c>ChowEngine.Run("max")</c>, to get it.
+        /// <para>
+        /// Assigning a <see cref="ChowModule"/> makes it available for scripts to import under that name.
+        /// They don't see it until they do, but the indexer returns it straight away.
+        /// </para>
         /// </summary>
         /// <param name="key">The name of the variable to look up or assign.</param>
         /// <returns>The value of the named variable.</returns>
@@ -62,6 +71,126 @@ namespace Chow
         {
             WrappedObject = wrappedObject;
         }
+
+        /// <summary>
+        /// Looks up the named variable, without the exception the indexer throws for one that isn't
+        /// defined.
+        /// </summary>
+        /// <param name="name">The name of the variable to look up.</param>
+        /// <param name="value">The value of the variable, or the Chow <c>None</c> object if there is no
+        /// such variable.</param>
+        /// <returns>Whether there is a variable called <paramref name="name"/>.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="name"/> is <c>null</c>.</exception>
+        public bool TryGetValue(string name, out ChowObject value)
+        {
+            if (name == null)
+            {
+                throw new ArgumentNullException(nameof(name));
+            }
+
+            var scope = (SourceScope)ApiConverter.Convert(this).ToObject();
+
+            if (scope.TryGetItem(name, out var sourceValue))
+            {
+                value = ApiConverter.ConvertToClass(sourceValue);
+                return true;
+            }
+
+            value = ChowObject.None;
+            return false;
+        }
+
+        #region Function Methods
+
+        /// <summary>
+        /// Defines a function that takes no arguments and returns a value, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Func<ChowObject> function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        /// <summary>
+        /// Defines a function that takes no arguments and returns nothing, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Action function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        /// <summary>
+        /// Defines a function that takes one argument and returns a value, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Func<ChowObject, ChowObject> function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        /// <summary>
+        /// Defines a function that takes one argument and returns nothing, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Action<ChowObject> function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        /// <summary>
+        /// Defines a function that takes two arguments and returns a value, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Func<ChowObject, ChowObject, ChowObject> function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        /// <summary>
+        /// Defines a function that takes two arguments and returns nothing, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Action<ChowObject, ChowObject> function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        /// <summary>
+        /// Defines a function that takes three arguments and returns a value, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Func<ChowObject, ChowObject, ChowObject, ChowObject> function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        /// <summary>
+        /// Defines a function that takes three arguments and returns nothing, for scripts to call by
+        /// <paramref name="name"/>.
+        /// </summary>
+        /// <param name="name">The name of the variable that holds the function.</param>
+        /// <param name="function">The host code to run, which can be a lambda.</param>
+        public void AddFunction(string name, Action<ChowObject, ChowObject, ChowObject> function)
+        {
+            this[name] = function ?? throw new ArgumentNullException(nameof(function));
+        }
+
+        #endregion
 
         /// <summary>Converts a <see cref="ChowScope"/> to a <see cref="ChowObject"/>.</summary>
         public static implicit operator ChowObject(ChowScope scope)

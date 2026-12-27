@@ -175,6 +175,14 @@ namespace Chow.Interpreter.Semantics
 
                     break;
 
+                case ImportStatementNode importNode:
+                    RecordImportedNames(importNode.Modules);
+                    break;
+
+                case FromImportStatementNode fromImportNode:
+                    RecordImportedNames(fromImportNode.Names);
+                    break;
+
                 case IfStatementNode ifNode:
                     PreScan(ifNode.Expression);
                     PreScan(ifNode.Block);
@@ -344,6 +352,14 @@ namespace Chow.Interpreter.Semantics
                     case NonLocalNode _:
                         break;
 
+                    case ImportStatementNode importNode:
+                        ResolveImportedNames(importNode.Modules);
+                        break;
+
+                    case FromImportStatementNode fromImportNode:
+                        ResolveImportedNames(fromImportNode.Names);
+                        break;
+
                     case IfStatementNode ifNode:
                         Annotate(ifNode.Expression);
                         Annotate(ifNode.Block);
@@ -455,9 +471,31 @@ namespace Chow.Interpreter.Semantics
 
         ScopeFrame Current => _scopes.Peek();
 
+        // An import assigns its names as an assignment statement does.
+        void RecordImportedNames(List<ImportedName> importedNames)
+        {
+            // An import binds a name, but CPython lets a global or nonlocal declaration of the name come
+            // after it. That is an error only after an assignment or a use, so an import counts as
+            // coming after every declaration.
+            const int afterAnyDeclaration = int.MaxValue;
+
+            foreach (var importedName in importedNames)
+            {
+                RecordBinding(importedName.VariableName, afterAnyDeclaration);
+            }
+        }
+
+        void ResolveImportedNames(List<ImportedName> importedNames)
+        {
+            foreach (var importedName in importedNames)
+            {
+                importedName.Resolution = ResolveName(importedName.VariableName);
+            }
+        }
+
         void RecordBinding(string name, int line)
         {
-            if (!Current.Bindings.ContainsKey(name))
+            if (!Current.Bindings.TryGetValue(name, out var firstLine) || line < firstLine)
             {
                 Current.Bindings[name] = line;
             }

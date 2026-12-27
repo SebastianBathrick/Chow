@@ -39,6 +39,12 @@ namespace Chow.Bytecode
         /// </summary>
         public LocalSlotTable LocalSlots { get; }
 
+        /// <summary>
+        /// The string a module starts with, which becomes its <c>__doc__</c>. <see langword="null"/>
+        /// for a module that starts with anything else, and for a function.
+        /// </summary>
+        public string Docstring { get; }
+
         #endregion
 
         /// <summary>Takes ownership of the arrays: the caller must not keep or change them.</summary>
@@ -47,13 +53,15 @@ namespace Chow.Bytecode
             int[] instrLines,
             SourceValue[] constPool,
             string[] varNames,
-            LocalSlotTable localSlots)
+            LocalSlotTable localSlots,
+            string docstring)
         {
             Instructions = instrs;
             _instrLines = instrLines;
             _constPool = constPool;
             _varNames = varNames;
             LocalSlots = localSlots;
+            Docstring = docstring;
         }
 
         #region Instruction Methods

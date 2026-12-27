@@ -17,6 +17,9 @@ namespace Chow.Interpreter.VM
         readonly ValueStack _valStack;
         SourceValue _exprStmntVal = SourceValue.None;
 
+        // Null until an import statement runs.
+        ModuleImporter _moduleImporter;
+
         // BytecodeChunk is null when the client is exclusively calling a closure
         public Processor(Scope globalScope = null, BytecodeChunk bytecodeChunk = null)
         {
@@ -29,14 +32,27 @@ namespace Chow.Interpreter.VM
             try
             {
                 ExecuteInstructions();
+
+                // Running out of instructions ends either the run or the code of an imported module.
+                // After a module, the import instruction that started it is executed again.
+                while (_moduleImporter != null && _moduleImporter.TryFinishImport(ref _exprStmntVal))
+                {
+                    ExecuteInstructions();
+                }
             }
             // Errors raised away from the VM (evaluators, built-ins, source objects) don't know which
             // line they came from. The instruction that raised them is still current, and since Chow
             // calls run as frames on this Processor, it belongs to the innermost call.
-            catch (RuntimeException ex) when (ex.LineNumber == null && _callStack.IsInstructionToExecute)
+            catch (RuntimeException ex) when (!ex.IsLocated && _callStack.IsInstructionToExecute)
             {
-                ex.LineNumber = _callStack.CurrentLineNum;
+                ex.LineNumber = ex.LineNumber ?? _callStack.CurrentLineNum;
+                ex.ModuleName = _callStack.GlobalScope?.ModuleState?.FullName;
+                ex.IsLocated = true;
                 throw;
+            }
+            finally
+            {
+                _moduleImporter?.UndoUnfinishedImports();
             }
 
             return _exprStmntVal;
@@ -233,6 +249,18 @@ namespace Chow.Interpreter.VM
                         break;
                     case OperationCode.PushNewSourceClass:
                         ExecutePushNewSourceClass(instr.Operand);
+                        break;
+
+                    // -- Import Operations -----------------------------------------------------------
+                    // If false, the code of a module was started, and the instruction runs again after it.
+                    case OperationCode.ImportModule:
+                        advance = ExecuteImportModule(instr.Operand);
+                        break;
+                    case OperationCode.ImportSubmodule:
+                        advance = ExecuteImportSubmodule(instr.Operand);
+                        break;
+                    case OperationCode.ImportFrom:
+                        ExecuteImportFrom(instr.Operand);
                         break;
 
                     // -- Expression Evaluation Operations --------------------------------------------
@@ -515,12 +543,13 @@ namespace Chow.Interpreter.VM
             var value = _valStack.Pop();
             var target = _valStack.Pop();
 
-            // Classes and their instances are the only types with a writable attribute table;
+            // Classes, their instances and modules are the only types with a writable attribute table;
             // everything else rejects assignment, as it does in Python.
             switch (target.DataType)
             {
                 case DataType.Instance:
                 case DataType.Class:
+                case DataType.Scope:
                     target.ToISourceObject().SetAttribute(attrName, value);
                     break;
                 default:
@@ -589,6 +618,9 @@ namespace Chow.Interpreter.VM
                     _valStack.Push(method);
                     break;
                 }
+                case DataType.Scope:
+                    _valStack.Push(target.ToISourceObject().GetAttribute(attrName));
+                    break;
                 default:
                     throw new AttributeException(
                         DataTypeNames.GetTypeName(target),
@@ -1101,6 +1133,60 @@ namespace Chow.Interpreter.VM
 
             var sourceClass = template.MakeClass(_callStack.CurrentScope, classVarValues);
             _valStack.Push(new SourceValue(sourceClass));
+        }
+
+        #endregion
+
+        #region Import Operations
+
+        ModuleImporter GetOrCreateModuleImporter()
+        {
+            return _moduleImporter ?? (_moduleImporter = new ModuleImporter(_callStack));
+        }
+
+        bool ExecuteImportModule(int operand)
+        {
+            var moduleName = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
+
+            if (!GetOrCreateModuleImporter().TryImport(moduleName, ref _exprStmntVal, out var module))
+            {
+                return StayAtInstruction;
+            }
+
+            _valStack.Push(new SourceValue(module));
+            return GoToNextInstruction;
+        }
+
+        // Leaves the package on the stack, for the ImportFrom that follows.
+        bool ExecuteImportSubmodule(int operand)
+        {
+            var name = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
+            var package = (SourceScope)_valStack.Peek().ToObject();
+
+            return GetOrCreateModuleImporter().TryImportSubmodule(package, name, ref _exprStmntVal);
+        }
+
+        void ExecuteImportFrom(int operand)
+        {
+            var name = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
+
+            if (_valStack.Peek().DataType == DataType.Scope)
+            {
+                _valStack.Push(ModuleImporter.ImportFrom((SourceScope)_valStack.Pop().ToObject(), name));
+                return;
+            }
+
+            // `import a.b.c as d` reads c from whatever a.b is, and a script can have assigned
+            // something other than a module to it.
+            try
+            {
+                ExecutePushAttribute(operand);
+            }
+            catch (AttributeException)
+            {
+                throw new ImportErrorException(
+                    $"cannot import name '{name}' from '<unknown module name>' (unknown location)");
+            }
         }
 
         #endregion

@@ -20,6 +20,7 @@ import gen_dict_layouts
 import gen_dicts
 import gen_floats
 import gen_ints
+import gen_modules
 import gen_set_algebra
 import gen_set_literals
 import gen_sets
@@ -56,6 +57,8 @@ SUITES = [
           gen_ints.programs),
     Suite("floats", "float text, float() and round(); indexes, slice bounds and ranges past 32 bits; bools as ints",
           gen_floats.programs),
+    Suite("modules", "import forms, packages, circular imports, and importing again after a module failed",
+          gen_modules.programs),
     Suite("set-literals-startup", "set displays with names CPython interns at startup (known gap)",
           lambda count, seed: gen_set_literals.programs(count, seed, "startup"), gated=False, checks_words=True),
 ]

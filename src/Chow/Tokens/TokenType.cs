@@ -128,6 +128,12 @@ namespace Chow.Tokens
         /// <summary>Keyword: <c>as</c>.</summary>
         KeywordAs,
 
+        /// <summary>Keyword: <c>import</c>.</summary>
+        KeywordImport,
+
+        /// <summary>Keyword: <c>from</c>.</summary>
+        KeywordFrom,
+
         /// <summary>Keyword: <c>global</c>.</summary>
         KeywordGlobal,
 

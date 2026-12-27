@@ -24,8 +24,20 @@ namespace Chow.Interpreter.Exceptions
         public int? LineNumber { get; internal set; }
 
         /// <summary>
-        /// The error formatted as <c>ErrorName: description on line N</c>, omitting the line suffix
-        /// when <see cref="LineNumber"/> is <c>null</c>. An error with no description, such as
+        /// The full name of the module the error occurred in, such as <c>game.player</c>, which is the
+        /// module <see cref="LineNumber"/> counts the lines of. It is <c>null</c> for the main script,
+        /// and for an error raised before any code ran.
+        /// </summary>
+        public string ModuleName { get; internal set; }
+
+        // Set once the line and the module are settled, so that an error passing through several runs,
+        // each started by a host function the one before it called, keeps the place it came from.
+        internal bool IsLocated { get; set; }
+
+        /// <summary>
+        /// The error formatted as <c>ErrorName: description on line N</c>, followed by
+        /// <c>in module</c> if it occurred in an imported module. The line is left out when
+        /// <see cref="LineNumber"/> is <c>null</c>. An error with no description, such as
         /// <c>StopIteration</c>, is just its name, as Python prints it.
         /// </summary>
         // TODO: Add the line's source code to the exception message
@@ -34,7 +46,15 @@ namespace Chow.Interpreter.Exceptions
             get
             {
                 var error = string.IsNullOrEmpty(_description) ? ErrorName : $"{ErrorName}: {_description}";
-                return LineNumber.HasValue ? $"{error} on line {LineNumber.Value}" : error;
+
+                if (!LineNumber.HasValue)
+                {
+                    return error;
+                }
+
+                return ModuleName == null
+                    ? $"{error} on line {LineNumber.Value}"
+                    : $"{error} on line {LineNumber.Value} in {ModuleName}";
             }
         }
 

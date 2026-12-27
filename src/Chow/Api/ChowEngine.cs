@@ -54,10 +54,46 @@ namespace Chow
 
             var globalScope = SetupGlobalScope(scope, settings);
             Interpreter.VirtualMachine.Run(program.BytecodeChunk, globalScope, out var result);
-            var resultChowObj = (ChowObject)ApiConverter.Convert(ref result);
+            return (ChowObject)ApiConverter.Convert(ref result);
+        }
 
-            globalScope.AssignVariableValue(SourceObjectConsts.ScopeExpressionName, ref result);
-            return resultChowObj;
+        /// <summary>
+        /// Runs a module's own code and returns its result, which makes the module the entry point of a
+        /// program. After that of a <see cref="ChowPackage"/> it runs the package's <c>__main__</c>
+        /// module, if one was added, with its <c>__name__</c> set to <c>"__main__"</c>, as
+        /// <c>python -m package</c> does.
+        /// <para>
+        /// Unlike an <c>import</c>, this runs the code every time. Modules the code imports still run
+        /// only the first time. They are looked for in the outermost scope or package the module was
+        /// added to, or in the module itself if it wasn't added to any.
+        /// </para>
+        /// </summary>
+        /// <param name="module">The module or package to run.</param>
+        /// <param name="settings">The settings for this run, which the modules it imports share.</param>
+        /// <returns>The result of the last evaluated expression statement of the last code to run, or the
+        /// Chow <c>None</c> object if there was none.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="module"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="module"/> was previously run or imported
+        /// with a different <see cref="ChowRunSettings.ExcludeBuiltIns"/> value.</exception>
+        public static ChowObject Run(ChowModule module, ChowRunSettings settings = default)
+        {
+            if (module == null)
+            {
+                throw new ArgumentNullException(nameof(module));
+            }
+
+            var sourceModule = module.SourceModule;
+            var mainModule = sourceModule.FindMainModule();
+
+            ApplyRunSettings(sourceModule.InternalInternalScope, settings);
+
+            if (mainModule != null)
+            {
+                ApplyRunSettings(mainModule.InternalInternalScope, settings);
+            }
+
+            Interpreter.VirtualMachine.RunModule(sourceModule, out var result);
+            return (ChowObject)ApiConverter.Convert(ref result);
         }
 
         /// <summary>

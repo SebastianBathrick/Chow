@@ -35,12 +35,8 @@ public class ChowScopeTests
         Assert.That(result == 42L, Is.True);
     }
 
-    // A fresh scope is seeded with the internal "expr_result" entry that holds the value of the
-    // last evaluated expression, so its baseline Length is 1.
-    const int SeededEntryCount = 1;
-
     [Test]
-    public void Length_FreshScope_ReturnsSeededEntryCount()
+    public void Length_FreshScope_ReturnsZero()
     {
         var scope = new ChowScope();
 
@@ -48,7 +44,7 @@ public class ChowScopeTests
     }
 
     [Test]
-    public void Length_AfterTwoAssignments_ReturnsTwoPlusSeededEntries()
+    public void Length_AfterTwoAssignments_ReturnsTwo()
     {
         var scope = new ChowScope();
 
@@ -68,6 +64,79 @@ public class ChowScopeTests
         ChowScope backToScope = asObject;
 
         Assert.That(backToScope["x"] == 7L, Is.True);
+    }
+
+    [Test]
+    public void TryGetValue_VariableThatIsSet_ReturnsIt()
+    {
+        var scope = new ChowScope { ["x"] = 7L };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(scope.TryGetValue("x", out var value), Is.True);
+            Assert.That(value == 7L, Is.True);
+        });
+    }
+
+    [TestCase("missing")]
+    [TestCase("len")]
+    [TestCase("__name__")]
+    public void TryGetValue_VariableThatIsNotSet_ReturnsFalseAndNone(string name)
+    {
+        var scope = new ChowScope();
+        ChowEngine.Run("x = len([1])", scope);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(scope.TryGetValue(name, out var value), Is.False);
+            Assert.That(value.IsNone, Is.True);
+        });
+    }
+
+    [Test]
+    public void TryGetValue_NullName_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => new ChowScope().TryGetValue(null!, out _));
+    }
+
+    // Lambdas with no cast, which the indexer can't take.
+    [Test]
+    public void AddFunction_LambdasThatReturnAValue_AreCallableFromScripts()
+    {
+        var scope = new ChowScope();
+        scope.AddFunction("zero", () => 10L);
+        scope.AddFunction("one", a => a);
+        scope.AddFunction("two", (a, b) => (long)a + (long)b);
+        scope.AddFunction("three", (a, b, c) => $"{a}{b}{c}");
+
+        var result = ChowEngine.Run("str([zero(), one(1), two(1, 2), three(1, 2, 3)])", scope);
+
+        Assert.That(result.ToString(), Is.EqualTo("[10, 1, 3, '123']"));
+    }
+
+    [Test]
+    public void AddFunction_LambdasThatReturnNothing_ReturnNone()
+    {
+        var calls = new List<string>();
+        var scope = new ChowScope();
+        scope.AddFunction("zero", () => calls.Add("0"));
+        scope.AddFunction("one", a => calls.Add($"{a}"));
+        scope.AddFunction("two", (a, b) => calls.Add($"{a}{b}"));
+        scope.AddFunction("three", (a, b, c) => calls.Add($"{a}{b}{c}"));
+
+        var result = ChowEngine.Run("str([zero(), one(1), two(1, 2), three(1, 2, 3)])", scope);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ToString(), Is.EqualTo("[None, None, None, None]"));
+            Assert.That(calls, Is.EqualTo(new[] { "0", "1", "12", "123" }));
+        });
+    }
+
+    [Test]
+    public void AddFunction_NullFunction_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => new ChowScope().AddFunction("f", (Action)null!));
     }
 
     // Covers the wrapper delegating the class type-check flags to the object it wraps.

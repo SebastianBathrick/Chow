@@ -35,6 +35,9 @@ namespace Chow.Bytecode
 
         public int InstructionCount => _instrList.Count;
 
+        /// <summary>See <see cref="BytecodeChunk.Docstring"/>.</summary>
+        public string Docstring { get; set; }
+
         #endregion
 
         #region Instruction Methods
@@ -126,7 +129,8 @@ namespace Chow.Bytecode
                 _instrLines.ToArray(),
                 _constPool.ToArray(),
                 _varNames.ToArray(),
-                _localSlots);
+                _localSlots,
+                Docstring);
         }
 
         #endregion

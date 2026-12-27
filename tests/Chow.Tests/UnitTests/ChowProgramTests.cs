@@ -71,14 +71,18 @@ public class ChowProgramTests
     }
 
     [Test]
-    public void Run_CompiledProgram_WritesExpressionResultToScope()
+    public void Run_CompiledProgram_LeavesItsResultOutOfTheScope()
     {
         var program = ChowEngine.Compile("40 + 2");
         var scope = new ChowScope();
 
-        ChowEngine.Run(program, scope);
+        ChowObject result = ChowEngine.Run(program, scope);
 
-        Assert.That(scope["expr_result"] == 42L, Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result == 42L, Is.True);
+            Assert.That(scope.Length, Is.EqualTo(0));
+        });
     }
 
     [Test]

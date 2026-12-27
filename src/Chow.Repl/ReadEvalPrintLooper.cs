@@ -4,7 +4,6 @@ namespace Chow.Repl;
 
 class ReadEvalPrintLooper
 {
-       const string ExpressionStatementResult = "expr_result";
        const string ExitChowFunctionName = "exit";
        const string HelpChowFunctionName = "help";
        const string HelpPrintedText = """
@@ -67,8 +66,7 @@ class ReadEvalPrintLooper
 
        ChowObject Evaluate(string srcCode)
        {
-              ChowEngine.Run(srcCode, _scope);
-              return _scope[ExpressionStatementResult];
+              return ChowEngine.Run(srcCode, _scope);
        }
 
        public static void PrintHelp()

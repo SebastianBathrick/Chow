@@ -63,6 +63,9 @@ namespace Chow.Bytecode
         Pop,
         CoerceToStr,
         AssignLocalSlot,
-        PushLocalSlotValue
+        PushLocalSlotValue,
+        ImportModule,
+        ImportSubmodule,
+        ImportFrom
     }
 }

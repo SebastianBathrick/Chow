@@ -75,7 +75,7 @@ namespace Chow.Interpreter.VM
         // The module-level scope the running code was defined in, which `global` names. It isn't
         // always the scope this call stack was made for: a function can be called from another scope
         // than its own.
-        Scope GlobalScope => CurrFrame.Scope.FindRoot();
+        public Scope GlobalScope => CurrFrame.Scope.FindRoot();
 
         /// <summary>Creates a call stack rooted at a single module frame.</summary>
         /// <param name="moduleBytecodeChunk">The compiled bytecode for the module being executed.</param>
@@ -141,15 +141,21 @@ namespace Chow.Interpreter.VM
         /// <summary>
         /// Returns the built-in called <paramref name="name"/>, for a name that no scope the running
         /// code can see has bound. Whether there are built-ins at all is up to the module scope the
-        /// code was defined in, as it is in CPython. Throws <see cref="UndefinedNameException"/> if
-        /// there is no such built-in.
+        /// code was defined in, as it is in CPython. <c>__name__</c> is always there: an imported module
+        /// has a variable of that name, so the code asking here belongs to the main script. Throws
+        /// <see cref="UndefinedNameException"/> if there is no such built-in.
         /// </summary>
         // Kept out of line so that reading a variable, which never gets here, stays as small as it was.
         [MethodImpl(MethodImplOptions.NoInlining)]
         public SourceValue GetBuiltIn(string name)
         {
-            return GlobalScope.HasBuiltIns && BuiltInFunctions.TryGetValue(name, out var value)
-                ? value
+            if (GlobalScope.HasBuiltIns && BuiltInFunctions.TryGetValue(name, out var value))
+            {
+                return value;
+            }
+
+            return name == SourceObjectConsts.ModuleNameVariable
+                ? new SourceValue(SourceObjectConsts.MainModuleName)
                 : throw new UndefinedNameException(name, CurrentLineNum);
         }
 
@@ -368,6 +374,19 @@ namespace Chow.Interpreter.VM
             var sourceFunc = (SourceFunction)func;
             var frameScope = new Scope(sourceFunc.Enclosing, sourceFunc.BytecodeChunk.LocalSlots);
             var newFrame = new StackFrame(sourceFunc.BytecodeChunk, frameScope);
+            _callFrames.Push(newFrame);
+            CurrFrame = newFrame;
+        }
+
+        /// <summary>
+        /// Pushes a frame that runs the code of a module being imported in <paramref name="scope"/>,
+        /// which holds the module's variables. Unlike a function's code it doesn't end by returning:
+        /// it runs out of instructions, and whoever pushed the frame then takes it off with
+        /// <see cref="ExitFunctionCall"/>.
+        /// </summary>
+        public void EnterModule(BytecodeChunk bytecodeChunk, Scope scope)
+        {
+            var newFrame = new StackFrame(bytecodeChunk, scope);
             _callFrames.Push(newFrame);
             CurrFrame = newFrame;
         }

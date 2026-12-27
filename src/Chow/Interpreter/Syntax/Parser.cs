@@ -20,6 +20,14 @@ namespace Chow.Interpreter.Syntax
         const string ClassInheritanceUnsupported = "a colon; class inheritance is not supported";
         const string ClassMemberExpected = "def, pass, or a class variable assignment";
 
+        const string InvalidSyntax = "invalid syntax";
+        const string ImportAllUnsupported = "'import *' is not supported";
+        const string RelativeImportUnsupported = "relative imports are not supported";
+        const string UnbracketedTrailingComma = "trailing comma not allowed without surrounding parentheses";
+
+        // Joins the names of a dotted module name, such as game.player.
+        const char ModuleNameSeparator = '.';
+
         readonly ITokenStream _tokens;
         readonly HashSet<string> _names;
 
@@ -110,6 +118,10 @@ namespace Chow.Interpreter.Syntax
                     return ParseGlobalDeclaration(lineNum);
                 case TokenType.KeywordNonlocal:
                     return ParseNonlocalDeclaration(lineNum);
+                case TokenType.KeywordImport:
+                    return ParseImportStatement(lineNum);
+                case TokenType.KeywordFrom:
+                    return ParseFromImportStatement(lineNum);
                 case TokenType.Name:
                     return ParseAssignStatement(lineNum);
                 case TokenType.KeywordClass:
@@ -342,6 +354,120 @@ namespace Chow.Interpreter.Syntax
         {
             _tokens.Consume();
             return new NonLocalNode(ParseDeclarationNameList(), lineNum);
+        }
+
+        Node ParseImportStatement(int lineNum)
+        {
+            _tokens.Consume();
+
+            var modules = new List<ImportedName>();
+
+            do
+            {
+                var moduleName = ParseModuleName(out var firstName);
+                var alias = ParseImportAlias();
+
+                // `import a.b` assigns the outermost module, so the rest is reached as a.b, while
+                // `import a.b as c` assigns the module that was asked for.
+                modules.Add(new ImportedName(moduleName, alias, alias ?? firstName));
+            } while (_tokens.TryConsumeMatch(TokenType.SymbolComma));
+
+            ThrowIfNotAtEndOfStatement();
+            return new ImportStatementNode(modules, lineNum);
+        }
+
+        Node ParseFromImportStatement(int lineNum)
+        {
+            _tokens.Consume();
+
+            if (_tokens.IsMatch(TokenType.SymbolDot))
+            {
+                throw SyntaxException.FromMessage(RelativeImportUnsupported, _tokens.LineNumber);
+            }
+
+            var moduleName = ParseModuleName(out _);
+            ConsumeImportToken(TokenType.KeywordImport);
+
+            if (_tokens.IsMatch(TokenType.SymbolMultiply))
+            {
+                throw SyntaxException.FromMessage(ImportAllUnsupported, _tokens.LineNumber);
+            }
+
+            var isBracketed = _tokens.TryConsumeMatch(TokenType.SymbolLeftParen);
+            var names = new List<ImportedName>();
+
+            do
+            {
+                // Only brackets allow a comma after the last name.
+                if (names.Count != 0 && isBracketed && _tokens.IsMatch(TokenType.SymbolRightParen))
+                {
+                    break;
+                }
+
+                if (names.Count != 0 && !isBracketed && IsAtEndOfStatement())
+                {
+                    throw SyntaxException.FromMessage(UnbracketedTrailingComma, lineNum);
+                }
+
+                var name = ConsumeImportToken(TokenType.Name).Lexeme;
+                var alias = ParseImportAlias();
+                names.Add(new ImportedName(name, alias, alias ?? name));
+            } while (_tokens.TryConsumeMatch(TokenType.SymbolComma));
+
+            if (isBracketed)
+            {
+                ConsumeImportToken(TokenType.SymbolRightParen);
+            }
+
+            ThrowIfNotAtEndOfStatement();
+            return new FromImportStatementNode(moduleName, names, lineNum);
+        }
+
+        // Reads a module's full name, such as game.player.
+        string ParseModuleName(out string firstName)
+        {
+            firstName = ConsumeImportToken(TokenType.Name).Lexeme;
+            var moduleName = firstName;
+
+            while (_tokens.TryConsumeMatch(TokenType.SymbolDot))
+            {
+                moduleName += ModuleNameSeparator + ConsumeImportToken(TokenType.Name).Lexeme;
+            }
+
+            // CPython interns the full name along with every other name in the program, which can change
+            // the order of a set literal that holds the same string.
+            _names.Add(moduleName);
+            return moduleName;
+        }
+
+        string ParseImportAlias()
+        {
+            return _tokens.TryConsumeMatch(TokenType.KeywordAs) ? ConsumeImportToken(TokenType.Name).Lexeme : null;
+        }
+
+        // As ConsumeMatch, with the message CPython gives anywhere in an import statement.
+        Token ConsumeImportToken(TokenType expectedType)
+        {
+            return _tokens.IsMatch(expectedType)
+                ? _tokens.Consume()
+                : throw SyntaxException.FromMessage(InvalidSyntax, _tokens.LineNumber);
+        }
+
+        bool IsAtEndOfStatement()
+        {
+            return _tokens.IsMatch(TokenType.Newline)
+                || _tokens.IsMatch(TokenType.EndOfCode)
+                || _tokens.IsMatch(TokenType.Dedent);
+        }
+
+        // Other statements let whatever is left on the line start a new one, which would turn a form of
+        // import that Chow doesn't know into something else without an error.
+        void ThrowIfNotAtEndOfStatement()
+        {
+            if (!IsAtEndOfStatement())
+            {
+                throw SyntaxException.FromMessage(InvalidSyntax, _tokens.LineNumber);
+            }
         }
 
         #endregion

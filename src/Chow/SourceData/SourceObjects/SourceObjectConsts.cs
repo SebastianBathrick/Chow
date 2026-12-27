@@ -19,7 +19,17 @@
         public const string DictPopMethodName = "pop";
         public const string DictUpdateMethodName = "update";
 
-        public const string ScopeExpressionName = "expr_result";
-        public const string ScopeWrappedScopeAttributeName = "wrapped";
+        // The variables that hold a module's metadata
+        public const string ModuleNameVariable = "__name__";
+        public const string ModulePackageVariable = "__package__";
+        public const string ModulePathVariable = "__path__";
+        public const string ModuleDocVariable = "__doc__";
+        public const string ModuleFileVariable = "__file__";
+
+        /// <summary>
+        /// The <c>__name__</c> of the main script, and the module of a package that
+        /// <c>python -m</c> runs.
+        /// </summary>
+        public const string MainModuleName = "__main__";
     }
 }

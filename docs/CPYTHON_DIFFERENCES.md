@@ -23,8 +23,12 @@ past 32 bits, a bool as an index or a `range()` argument, and `pop()` on an empt
 removed example was run through both interpreters first, and float text, `float()` and `round()`
 were compared with CPython on .NET 10, .NET Framework 4.8 and Unity's Mono. The rows on float `%`,
 float `**` overflow and complex results were run again, because Chow now prints `nan` and `inf`.
-Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N`
-suffix is left out.
+On 2026-12-27 Chow got modules and packages. The `import` row was removed, and the rows that mention
+modules were added and run that day, with modules that have no file in either interpreter.
+The rows on float `//`, the last digit of a float `**`, and recursion between a script and the host
+in a Unity player were added and run that day too, the last two in Windows players built with Unity 6000.5.
+Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N` and
+`in <module>` suffixes are left out.
 
 ## Status key
 
@@ -38,8 +42,8 @@ suffix is left out.
 
 ## Syntax
 
-`del`, `import` and `yield` aren't keywords in Chow, so it parses them as names. That's why they
-fail with `NameError` rather than `SyntaxError`.
+`del` and `yield` aren't keywords in Chow, so it parses them as names. That's why they fail with
+`NameError` rather than `SyntaxError`.
 
 | Feature | Example | Chow | Status |
 |---|---|---|---|
@@ -53,7 +57,9 @@ fail with `NameError` rather than `SyntaxError`.
 | Exceptions: `try`/`except`/`finally`, `raise`, `assert` | `try:` | `SyntaxError` (the keywords are reserved but not parsed) | Not supported |
 | `with` | `with open('x') as f:` | `SyntaxError` (reserved keyword) | Not supported |
 | `del` | `del d['a']` | `NameError: name 'del' is not defined` | Not supported |
-| `import` | `import math` | `NameError: name 'import' is not defined` | Not supported |
+| `import *` | `from m import *` | `SyntaxError: 'import *' is not supported` | Not supported |
+| Relative imports | `from . import m` | `SyntaxError: relative imports are not supported` | Not supported |
+| `import` in a class body | `class A:` with `import m` in it | `SyntaxError: expected 'def, pass, or a class variable assignment'` | Not supported |
 | Generators | `yield 1` | `NameError: name 'yield' is not defined` | Not supported |
 | Decorators | `@d` | `SyntaxError: Unexpected character '@'` | Not supported |
 | `while`/`else` | `while c: ... else: ...` | `SyntaxError` (`for`/`else` works) | Not supported |
@@ -89,8 +95,10 @@ fail with `NameError` rather than `SyntaxError`.
 | `**` whose result could pass 2**31 - 1 bits (256 MB), the most a .NET `BigInteger` holds | `2 ** 1073741824 > 0` | `True`, after building a 128 MB int | `MemoryError`, raised before computing anything whenever the base's bit length times the exponent passes that size | Value model |
 | The 4300-digit limit on converting between int and str can't be raised | `str(10 ** 4300)` | `ValueError: Exceeds the limit (4300) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit`, unless the program raised the limit | the same `ValueError`, always. There is no `sys`, though the message names it | By design |
 | Float `%` adds the divisor and reduces again, which loses precision | `0.1 % 3.0`, `5.0 % (10.0 ** 308 * 10.0)` | `0.1`, `5.0` | `0.10000000000000009`, `nan` | Bug |
+| Float `//` floors the rounded quotient | `1.0 // 0.1`, `47.5 // 0.1` | `9.0`, `474.0` | `10.0`, `475.0` | Bug |
 | `int()` and `float()` of a string with underscores, or with digits or white space outside ASCII | `int('1_000')`, `int('٣')`, `float('1_000.5')`, `float('１２')`, and `float()` of `1.5` after a no-break space | `1000`, `3`, `1000.5`, `12.0`, `1.5` | `ValueError: invalid literal for int() with base 10: '1_000'`, and the same for `'٣'`. `ValueError: could not convert string to float: '1_000.5'`, and the same for the other two | Not supported |
 | Float overflow in `**` | `10.0 ** 400` | `OverflowError` | `inf` | Bug |
+| The last digit of a float `**` | `5.5640042243811685 ** -1` | `0.17972667878612555` on Windows | The same on .NET 10, `0.17972667878612558` in a Unity Mono player. Both interpreters use the platform's math library, so CPython can differ between platforms too | By design |
 | Complex numbers | `(-8) ** (1 / 3)` | a `complex` | `nan` | Not supported |
 | `ZeroDivisionError` messages | `1 // 0`, `1 % 0`, `1.0 / 0`, `1.0 // 0.0`, `0 ** -1` | `integer division or modulo by zero`, `integer modulo by zero`, `float division by zero`, `float floor division by zero`, `0.0 cannot be raised to a negative power` | `division by zero` for all | Bug |
 | A float within 1e-15 of zero is false | `bool(0.0000000000000001)`, `bool(float('1e-300'))` | `True`, `True` | `False`, `False` (`0.0000000000000001 == 0.0` is `False` in both) | Bug |
@@ -121,7 +129,7 @@ fail with `NameError` rather than `SyntaxError`.
 | Range equality | `range(3) == range(3)` | `True` | `False` (compares identity) | Bug |
 | A range holds 64-bit ints | `range(2 ** 64)` | `range(0, 18446744073709551616)` | `OverflowError: Python int too large to convert to C ssize_t` | Value model |
 | Repeating a string or list past 2**31 - 1 items, the most a .NET string or list holds | `'a' * 3000000000`, `'ab' * 9223372036854775807` | a 3 GB string when there is memory for it, `OverflowError: repeated string is too long` | `MemoryError` for both | Value model |
-| Hashing ranges, functions, classes, instances and built-ins | `{range(3): 1}`, `{f: 1}`, `{P(): 1}`, `{len: 1}`, `{int: 1}`, `{[].append: 1}` | works | `TypeError: unhashable type` | Not supported |
+| Hashing ranges, functions, classes, instances, modules and built-ins | `{range(3): 1}`, `{f: 1}`, `{P(): 1}`, `{m: 1}`, `{len: 1}`, `{int: 1}`, `{[].append: 1}` | works | `TypeError: unhashable type` | Not supported |
 | Containers check identity before `==` | `x = float('nan')` then `[x] == [x]`, `x in [x]` | `True`, `True` | `False`, `False` | Bug |
 | Self-referencing containers | `a = [1]` then `a.append(a)` then `str(a)` or `a == a` | `[1, [...]]`, `True` | **Crashes the host process** with an uncatchable `StackOverflowException`. A dict holding its own `values()` view does the same. | Bug |
 
@@ -169,12 +177,30 @@ Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`,
 | Chained comparisons evaluate the middle operand twice | `1 < f() < 3` | calls `f()` once | calls `f()` twice, so its side effects happen twice | Bug |
 | Missing-argument message | `f(1)` for `def f(a, b)` | `f() missing 1 required positional argument: 'b'` | `f() takes 2 positional arguments but 1 were given` | Bug (wording) |
 | Recursion limit | runaway recursion | `RecursionError: maximum recursion depth exceeded` | `RecursionError: maximum recursion depth of 1000 exceeded`. Default limit 1000, as in CPython; configurable through `ChowRunSettings`, and host callbacks count toward it. | By design |
+| Endless recursion between a script and the host, in a Unity IL2CPP player | a script function that calls a host delegate that calls the function again | has no host | **Crashes the host process** after roughly 700 nested calls on Windows, before the default limit of 1000. IL2CPP doesn't report how much stack is left, which is what stops this elsewhere. A lower `WithMaxRecursionDepth` raises `RecursionError` first, but not if the host calls `ChowEngine.Run` again and that code calls no script function: nested runs alone don't count toward the limit | Bug |
 | Reprs leave out memory addresses and the module | `str(f)`, `str(P())`, `str(P)`, `str(iter([]))`, `str([].append)` | `<function f at 0x…>`, `<__main__.P object at 0x…>`, `<class '__main__.P'>`, `<list_iterator object at 0x…>`, `<built-in method append of list object at 0x…>` | `<function f>`, `<P object>`, `<class 'P'>`, `<list_iterator object>`, `<built-in method append of list object>` | By design |
 | Dunder methods aren't called | `__str__`, `__eq__`, `__len__`, … | used | ignored: `str(P())` gives `<P object>` | Not supported |
 | Inheritance, `super()`, decorators such as `@classmethod` | `class B(A):`, `super()`, `@classmethod` | works | `SyntaxError` (`super()` raises `NameError`) | Not supported |
 | Class attribute error message | `P.x`, `int.x` | `type object 'P' has no attribute 'x'`, `type object 'int' has no attribute 'x'` | `'P' object has no attribute 'x'`, `'type' object has no attribute 'x'` | Bug (wording) |
 | Subscripting a class | `P[0]`, `int[0]` | `type 'P' is not subscriptable`, `type 'int' is not subscriptable` | `'type' object is not subscriptable` for both | Bug (wording) |
 | `is` on numbers and bools compares values | `a = int('1000')` then `a is 1000`; `x = 2 ** 64` then `x is x + 0` | `False` for both (int caching is a CPython detail) | `True` for both | By design |
+
+## Modules
+
+The host makes modules in .NET and adds them to a scope or a package. There is no module search path,
+and a module has no file unless the host sets its `__file__`.
+
+| Behavior | Example | CPython | Chow | Status |
+|---|---|---|---|---|
+| Python's standard library | `import math`, `import sys` | works | `ModuleNotFoundError: No module named 'math'` | Not supported |
+| `__import__` and `importlib` | `__import__('m')`, `import importlib` | works | `NameError: name '__import__' is not defined`, `ModuleNotFoundError: No module named 'importlib'` | Not supported |
+| Other attributes of a module | `m.__dict__`, `m.__spec__`, `m.__loader__`, `m.__builtins__`, `m.__class__` | available | `AttributeError: module 'm' has no attribute '__dict__'`. A module has `__name__`, `__package__`, `__doc__` and, for a package, `__path__` | Not supported |
+| A module's own `__getattr__` | `def __getattr__(name):` in `m`, then `m.anything` or `from m import anything` | calls it | `AttributeError: module 'm' has no attribute 'anything'`, and an `ImportError` for `from` | Not supported |
+| Importing the main script | `import __main__` | gives the script's own module | `ModuleNotFoundError: No module named '__main__'` | Not supported |
+| `__doc__` and `__package__` in the main script | `__doc__`, `__package__` | set | `NameError`. `__name__` is `'__main__'` in both | Not supported |
+| Importing a module again after it failed | a module that another one kept a reference to before the failure | makes a new module object, so the kept reference is a different module | runs the code again in the same module, with the variables it had before the first import | By design |
+| `__file__` set by the module's own code | `__file__ = 'a.py'` in `m`, then `str(m)` | `<module 'm'>`: the repr goes by `__spec__` | `<module 'm' from 'a.py'>` | By design |
+| A package without a `__main__` module, run as a program | `python -m p`, `ChowEngine.Run(p)` | refuses: `No module named p.__main__; 'p' is a package and cannot be directly executed` | runs the package's own code | By design |
 
 ## Errors
 

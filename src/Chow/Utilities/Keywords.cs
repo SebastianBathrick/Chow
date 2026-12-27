@@ -47,6 +47,12 @@ namespace Chow.Code
                 "as", TokenType.KeywordAs
             },
             {
+                "import", TokenType.KeywordImport
+            },
+            {
+                "from", TokenType.KeywordFrom
+            },
+            {
                 "global", TokenType.KeywordGlobal
             },
             {

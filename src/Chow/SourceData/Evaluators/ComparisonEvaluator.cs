@@ -344,8 +344,9 @@ namespace Chow.SourceData
                 case DataType.Object:
                 case DataType.DictValues:
                 case DataType.Iterator:
+                case DataType.Scope:
                     // Chow ranges/objects do not have Python structural equality yet; preserve identity behavior.
-                    // Values views and iterators have no structural equality in Python either.
+                    // Values views, iterators and modules have no structural equality in Python either.
                     return ReferenceEquals(l.ToObject(), r.ToObject());
                 default:
                     return false;

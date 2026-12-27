@@ -217,6 +217,8 @@ namespace Chow.SourceData
                 case DataType.FrozenSet:
                 case DataType.BuiltIn:
                     return ((ISourceObject)_obj).Truthiness;
+                case DataType.Scope when ((SourceScope)_obj).IsModule:
+                    return true;
                 default:
                     throw new DataTypeException(GetConversionErrorMessage(this, DataType.Bool));
             }
