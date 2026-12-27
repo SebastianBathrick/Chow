@@ -476,10 +476,9 @@ namespace Chow.SourceData
                 throw new InvalidOperationException("Expected string value for double conversion");
             }
 
-            return double.TryParse(
-                strValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDouble) 
-                ? parsedDouble : throw new ValueException($"could not convert string to float: '{strValue}'");
-
+            // Read by Chow's own parser: the runtime's differs from CPython's, and between
+            // runtimes.
+            return PythonFloat.Parse(strValue);
         }
 
         // The conversions of an int past 64 bits. Out of line so that ToDouble and ToString have
@@ -496,23 +495,11 @@ namespace Chow.SourceData
             return PythonInt.Format((BigInteger)_obj);
         }
 
+        // Written by Chow's own formatter: the runtime's gives other digits than CPython on
+        // every runtime, and far fewer of them on .NET Framework and Mono.
         string FloatToString()
         {
-            var formatted = _dbl.ToString(CultureInfo.InvariantCulture);
-
-            if (IsFractionalSuffix(formatted))
-            {
-                formatted += DoubleFractionSuffix;
-            }
-
-            return formatted;
-        }
-
-        static bool IsFractionalSuffix(string formatted)
-        {
-            return formatted.IndexOf(DoublePointChar)             == IndexOfCharNotFound
-                && formatted.IndexOf(DoubleExponentLowercaseChar) == IndexOfCharNotFound
-                && formatted.IndexOf(DoubleExponentUppercaseChar) == IndexOfCharNotFound;
+            return PythonFloat.Format(_dbl);
         }
 
         #endregion
@@ -553,15 +540,6 @@ namespace Chow.SourceData
         const string NoneToString = "None";
         const string BoolFalseToString = "False";
         const string BoolTrueToString = "True";
-
-        // ToSource float formatting (append ".0" when ToSource output has no decimal point or pow)
-        const string DoubleFractionSuffix = ".0";
-        const char DoublePointChar = '.';
-        const char DoubleExponentLowercaseChar = 'e';
-        const char DoubleExponentUppercaseChar = 'E';
-
-        // String.IndexOf "not found" sentinel (used by ToSource float formatting check)
-        const int IndexOfCharNotFound = -1;
 
         const int ObjectFieldOffset = 0;
         const int LongFieldOffset = 8;

@@ -50,6 +50,12 @@ namespace Chow.StandardLibrary.BuiltIns
 
         static long RequireRangeInt(SourceValue arg)
         {
+            // A bool is an int in Python: range(True) is range(0, 1).
+            if (arg.DataType == DataType.Long || arg.DataType == DataType.Bool)
+            {
+                return arg.ToLong();
+            }
+
             // CPython's range holds ints of any size. Chow's holds 64-bit ones, and refuses a
             // larger one with the error CPython gives when asked how long such a range is.
             if (arg.DataType == DataType.BigInt)
@@ -57,13 +63,8 @@ namespace Chow.StandardLibrary.BuiltIns
                 throw new OverflowErrorException(PythonInt.SizeError);
             }
 
-            if (arg.DataType != DataType.Long)
-            {
-                throw new DataTypeException(
-                    $"'{DataTypeNames.GetTypeName(arg)}' object cannot be interpreted as an integer");
-            }
-
-            return arg;
+            throw new DataTypeException(
+                $"'{DataTypeNames.GetTypeName(arg)}' object cannot be interpreted as an integer");
         }
     }
 }

@@ -26,6 +26,8 @@ public class LanguageFeatureTests
     [TestCaseSource(nameof(ExecuteEmptyWhitespaceOrNullCases))]
     [TestCaseSource(nameof(ExecuteArithmeticOperatorCases))]
     [TestCaseSource(nameof(ExecuteBigIntegerCases))]
+    [TestCaseSource(nameof(ExecuteFloatCases))]
+    [TestCaseSource(nameof(ExecuteIndexAndRangeCases))]
     public void Execute_ValidSourceCode_ReturnExpectedResult(CaseExecute caseExecute)
     {
         var returnValue = ChowEngine.Run(caseExecute.SourceCode);
@@ -108,7 +110,13 @@ public class LanguageFeatureTests
     [TestCase("[1] * 2 ** 64", "cannot fit 'int' into an index-sized integer", 1)]
     [TestCase("[] * 2 ** 64", "cannot fit 'int' into an index-sized integer", 1)]
     [TestCase("[1, 2, 3].pop(2 ** 64)", "Python int too large to convert to C ssize_t", 1)]
+    [TestCase("[].pop(2 ** 64)", "Python int too large to convert to C ssize_t", 1)]
     [TestCase("[1, 2, 3].insert(2 ** 64, 0)", "Python int too large to convert to C ssize_t", 1)]
+    [TestCase("len(range(-9223372036854775807 - 1, 0, 1))", "Python int too large to convert to C ssize_t", 1)]
+    [TestCase("len(range(-9223372036854775807 - 1, 9223372036854775807))", "Python int too large to convert to C ssize_t", 1)]
+    [TestCase("len(range(-9223372036854775807, 9223372036854775807))", "Python int too large to convert to C ssize_t", 1)]
+    [TestCase("round(float('1.7976931348623157e308'), -308)", "rounded value too large to represent", 1)]
+    [TestCase("round(float('-1.7976931348623157e308'), -307)", "rounded value too large to represent", 1)]
     [TestCase("x = 10.0 ** 308 * 10.0\nint(x)", "cannot convert float infinity to integer", 2)]
     [TestCase("x = 10.0 ** 308 * 10.0\nround(x)", "cannot convert float infinity to integer", 2)]
     public void Execute_IntTooLargeForItsUse_ThrowsOverflowErrorWithPythonMessage(
@@ -129,6 +137,65 @@ public class LanguageFeatureTests
         var exception = Assert.Throws<IndexException>(() => ChowEngine.Run(sourceCode));
 
         Assert.That(exception!.Message, Is.EqualTo($"IndexError: {expectedMessage} on line {expectedLine}"));
+    }
+
+    // Python: the same IndexError and message. An index past 32 bits is out of range like any
+    // other: cut to its low 32 bits, 4294967296 would be 0 and find the first element.
+    [TestCase("[1, 2, 3][3]", "list index out of range", 1)]
+    [TestCase("[1, 2, 3][-4]", "list index out of range", 1)]
+    [TestCase("[1, 2, 3][2147483648]", "list index out of range", 1)]
+    [TestCase("[1, 2, 3][4294967296]", "list index out of range", 1)]
+    [TestCase("[1, 2, 3][4294967298]", "list index out of range", 1)]
+    [TestCase("[1, 2, 3][-4294967296]", "list index out of range", 1)]
+    [TestCase("[1, 2, 3][-4294967295]", "list index out of range", 1)]
+    [TestCase("a = [1, 2, 3]\na[3] = 1", "list assignment index out of range", 2)]
+    [TestCase("a = [1, 2, 3]\na[4294967296] = 1", "list assignment index out of range", 2)]
+    [TestCase("a = [1, 2, 3]\na[-4294967295] = 1", "list assignment index out of range", 2)]
+    [TestCase("[1, 2, 3].pop(3)", "pop index out of range", 1)]
+    [TestCase("[1, 2, 3].pop(-4)", "pop index out of range", 1)]
+    [TestCase("[1, 2, 3].pop(4294967296)", "pop index out of range", 1)]
+    [TestCase("[1, 2, 3].pop(4294967297)", "pop index out of range", 1)]
+    [TestCase("[1, 2, 3].pop(-4294967295)", "pop index out of range", 1)]
+    [TestCase("[].pop()", "pop from empty list", 1)]
+    [TestCase("[].pop(0)", "pop from empty list", 1)]
+    [TestCase("[].pop(True)", "pop from empty list", 1)]
+    public void Execute_ListIndexOutOfRange_ThrowsIndexErrorWithPythonMessage(
+        string sourceCode, string expectedMessage, int expectedLine)
+    {
+        var exception = Assert.Throws<IndexException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo($"IndexError: {expectedMessage} on line {expectedLine}"));
+    }
+
+    // Python: the same ValueError and message. The text is shown as its repr, so a line break in it
+    // prints as \n and text holding a ' is wrapped in double quotes.
+    [TestCase("float('abc')", "could not convert string to float: 'abc'")]
+    [TestCase("float('')", "could not convert string to float: ''")]
+    [TestCase("float('1e')", "could not convert string to float: '1e'")]
+    [TestCase("float('0x10')", "could not convert string to float: '0x10'")]
+    [TestCase("float('1.5.2')", "could not convert string to float: '1.5.2'")]
+    [TestCase("float('a\\nb')", "could not convert string to float: 'a\\nb'")]
+    [TestCase("float(\"it's\")", "could not convert string to float: \"it's\"")]
+    [TestCase("int('a\\nb')", "invalid literal for int() with base 10: 'a\\nb'")]
+    [TestCase("int(\"it's\")", "invalid literal for int() with base 10: \"it's\"")]
+    [TestCase("[1, 2, 3][::False]", "slice step cannot be zero")]
+    [TestCase("range(0, 5, False)", "range() arg 3 must not be zero")]
+    public void Execute_TextOrZeroThatCannotBeUsed_ThrowsValueErrorWithPythonMessage(
+        string sourceCode, string expectedMessage)
+    {
+        var exception = Assert.Throws<ValueException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo($"ValueError: {expectedMessage} on line 1"));
+    }
+
+    // Python: the same inf. A float literal has no "out of range": the scanner reads it with the
+    // interpreter's own float parser, so this doesn't depend on the runtime either.
+    [Test]
+    public void Execute_FloatLiteralPastTheFloatRange_IsInfinity()
+    {
+        var source = "str(" + new string('9', 400) + ".0)";
+
+        Assert.That(ChowEngine.Run(source), Is.EqualTo((ChowObject)"inf"));
     }
 
     // Python: the same ValueError and message.
@@ -2198,6 +2265,902 @@ public class LanguageFeatureTests
         new(
             "str(frozenset([2 ** 64, 2 ** 64, 5]))",
             new("frozenset({18446744073709551616, 5})")
+        ),
+
+        #endregion
+    ];
+
+    // Float text, float() and round(), and an int above 2**53 beside a float. Each expected value is
+    // what CPython 3.11.0 printed for the case when run as its own process (2026-12-26). Infinity and
+    // NaN are compared as text, and so is a float whose C# literal would be long.
+    static readonly IReadOnlyList<CaseExecute> ExecuteFloatCases =
+    [
+        #region Text
+
+        // The shortest digits that read back as the same float
+        new(
+            "str(0.1 + 0.2)",
+            new("0.30000000000000004")
+        ),
+
+        new(
+            "str(1 / 3)",
+            new("0.3333333333333333")
+        ),
+
+        new(
+            "str(2 / 3)",
+            new("0.6666666666666666")
+        ),
+
+        new(
+            "str(100 / 3)",
+            new("33.333333333333336")
+        ),
+
+        new(
+            "str(2.0 ** 0.5)",
+            new("1.4142135623730951")
+        ),
+
+        // Fixed notation up to 16 digits before the point, an exponent from there
+        new(
+            "str(10.0 ** 15)",
+            new("1000000000000000.0")
+        ),
+
+        new(
+            "str(10.0 ** 16)",
+            new("1e+16")
+        ),
+
+        new(
+            "str(10.0 ** 17)",
+            new("1e+17")
+        ),
+
+        new(
+            "str(10.0 ** 22)",
+            new("1e+22")
+        ),
+
+        new(
+            "str(123456789012345678.0)",
+            new("1.2345678901234568e+17")
+        ),
+
+        new(
+            "str(9999999999999998.0)",
+            new("9999999999999998.0")
+        ),
+
+        // And down to four zeros after it
+        new(
+            "str(0.0001)",
+            new("0.0001")
+        ),
+
+        new(
+            "str(0.00001)",
+            new("1e-05")
+        ),
+
+        new(
+            "str(0.000123)",
+            new("0.000123")
+        ),
+
+        new(
+            "str(float('1.5e-7'))",
+            new("1.5e-07")
+        ),
+
+        // A power of two has a nearer neighbour below than above, so more digits to tell it apart
+        new(
+            "str(2.0 ** -25)",
+            new("2.9802322387695312e-08")
+        ),
+
+        // The smallest and the largest floats
+        new(
+            "str(float('5e-324'))",
+            new("5e-324")
+        ),
+
+        new(
+            "str(float('1.7976931348623157e308'))",
+            new("1.7976931348623157e+308")
+        ),
+
+        new(
+            "str(-0.0)",
+            new("-0.0")
+        ),
+
+        // Infinity and NaN, which no literal spells
+        new(
+            "str(10.0 ** 308 * 10.0)",
+            new("inf")
+        ),
+
+        new(
+            "str(-(10.0 ** 308 * 10.0))",
+            new("-inf")
+        ),
+
+        new(
+            """
+            x = 10.0 ** 308 * 10.0
+            str(x - x)
+            """,
+            new("nan")
+        ),
+
+        // Inside a collection, an f-string and a dict
+        new(
+            "str([1.5, 10.0 ** 20, 0.1 + 0.7, 10.0 ** 308 * 10.0])",
+            new("[1.5, 1e+20, 0.7999999999999999, inf]")
+        ),
+
+        new(
+            "f'{0.1 + 0.2} {10.0 ** 22} {1.0}'",
+            new("0.30000000000000004 1e+22 1.0")
+        ),
+
+        new(
+            "str({0.1: 2.5, 10.0 ** 16: 0.00001})",
+            new("{0.1: 2.5, 1e+16: 1e-05}")
+        ),
+
+        new(
+            "'x = ' + str(1.1 * 3)",
+            new("x = 3.3000000000000003")
+        ),
+
+        #endregion
+
+        #region Reading Text
+
+        new(
+            "float('3.14159')",
+            new(3.14159)
+        ),
+
+        new(
+            "float('  2.5  ')",
+            new(2.5)
+        ),
+
+        new(
+            "float('1e5')",
+            new(100000.0)
+        ),
+
+        new(
+            "float('-1.5E-3')",
+            new(-0.0015)
+        ),
+
+        new(
+            "float('.5') + float('5.')",
+            new(5.5)
+        ),
+
+        // Rounded to the nearest float, whatever the number of digits
+        new(
+            "float('0.30000000000000004') == 0.1 + 0.2",
+            new(true)
+        ),
+
+        new(
+            "float('0.1') == 1 / 10",
+            new(true)
+        ),
+
+        new(
+            "float('9007199254740993')",
+            new(9007199254740992.0)
+        ),
+
+        new(
+            "float('9007199254740993.000000000000000000001')",
+            new(9007199254740994.0)
+        ),
+
+        new(
+            "float('1' + '0' * 30) == 10.0 ** 30",
+            new(true)
+        ),
+
+        new(
+            "float('0.' + '3' * 60) == 1 / 3",
+            new(true)
+        ),
+
+        // A float's own text reads back as the float
+        new(
+            "float(str(1 / 3)) == 1 / 3",
+            new(true)
+        ),
+
+        new(
+            "float(str(2.0 ** -25)) == 2.0 ** -25",
+            new(true)
+        ),
+
+        new(
+            "float(str(10.0 ** 22)) == 10.0 ** 22",
+            new(true)
+        ),
+
+        // Names for infinity and NaN, in any case
+        new(
+            "float('inf') == 10.0 ** 308 * 10.0",
+            new(true)
+        ),
+
+        new(
+            "str(float('-Infinity'))",
+            new("-inf")
+        ),
+
+        new(
+            "str(float('INF'))",
+            new("inf")
+        ),
+
+        new(
+            "str(float('nan'))",
+            new("nan")
+        ),
+
+        new(
+            "str(float('-NaN'))",
+            new("nan")
+        ),
+
+        // Past either end of the float range
+        new(
+            "str(float('1' * 400))",
+            new("inf")
+        ),
+
+        new(
+            "str(float('-1e400'))",
+            new("-inf")
+        ),
+
+        new(
+            "float('1e-400')",
+            new(0.0)
+        ),
+
+        new(
+            "str(float('-1e-400'))",
+            new("-0.0")
+        ),
+
+        #endregion
+
+        #region Rounding
+
+        // 2.675 is a little below 2.675 as a float, so it rounds down
+        new(
+            "round(2.675, 2)",
+            new(2.67)
+        ),
+
+        new(
+            "round(1.005, 2)",
+            new(1.0)
+        ),
+
+        new(
+            "round(2.665, 2)",
+            new(2.67)
+        ),
+
+        // An exact half goes to the even digit
+        new(
+            "round(0.125, 2)",
+            new(0.12)
+        ),
+
+        new(
+            "round(0.375, 2)",
+            new(0.38)
+        ),
+
+        new(
+            "round(2.5, 0)",
+            new(2.0)
+        ),
+
+        new(
+            "str(round(-0.5, 0))",
+            new("-0.0")
+        ),
+
+        // To the left of the point
+        new(
+            "round(1234.5, -2)",
+            new(1200.0)
+        ),
+
+        new(
+            "round(1250.0, -2)",
+            new(1200.0)
+        ),
+
+        new(
+            "round(1350.0, -2)",
+            new(1400.0)
+        ),
+
+        new(
+            "round(15.0, -1)",
+            new(20.0)
+        ),
+
+        new(
+            "round(-25.0, -1)",
+            new(-20.0)
+        ),
+
+        // More digits than a float has, either way
+        new(
+            "round(123.456, 400)",
+            new(123.456)
+        ),
+
+        new(
+            "round(123.456, -400)",
+            new(0.0)
+        ),
+
+        new(
+            "str(round(-0.001, 2))",
+            new("-0.0")
+        ),
+
+        new(
+            "round(0.1 + 0.2, 15)",
+            new(0.3)
+        ),
+
+        new(
+            "round(0.1 + 0.2, 16)",
+            new(0.3)
+        ),
+
+        // A digit count of None gives an int, like no digit count
+        new(
+            "round(2.5, None)",
+            new(2)
+        ),
+
+        new(
+            "round(3.5, None)",
+            new(4)
+        ),
+
+        new(
+            "round(7, None)",
+            new(7)
+        ),
+
+        // A bool is a digit count
+        new(
+            "round(2.675, True)",
+            new(2.7)
+        ),
+
+        new(
+            "round(1234.5, False)",
+            new(1234.0)
+        ),
+
+        new(
+            "str(round(float('inf'), 2))",
+            new("inf")
+        ),
+
+        #endregion
+
+        #region With Ints Above 2**53
+
+        // Compared exactly: converting the int to a float would round it to the float beside it
+        new(
+            "9007199254740993 == 9007199254740992.0",
+            new(false)
+        ),
+
+        new(
+            "9007199254740993 != 9007199254740992.0",
+            new(true)
+        ),
+
+        new(
+            "9007199254740993 > 9007199254740992.0",
+            new(true)
+        ),
+
+        new(
+            "9007199254740993 <= 9007199254740992.0",
+            new(false)
+        ),
+
+        new(
+            "9007199254740992.0 == 9007199254740993",
+            new(false)
+        ),
+
+        new(
+            "9007199254740992.0 < 9007199254740993",
+            new(true)
+        ),
+
+        new(
+            "9007199254740994.0 > 9007199254740993",
+            new(true)
+        ),
+
+        new(
+            "9007199254740993 < 9007199254740994.0",
+            new(true)
+        ),
+
+        new(
+            "9223372036854775807 == 9223372036854775808.0",
+            new(false)
+        ),
+
+        new(
+            "9223372036854775807 < 9223372036854775808.0",
+            new(true)
+        ),
+
+        new(
+            "-9223372036854775807 - 1 == -9223372036854775808.0",
+            new(true)
+        ),
+
+        new(
+            "9223372036854775807 > 9223372036854775806.5",
+            new(false)
+        ),
+
+        new(
+            "9007199254740992 == 9007199254740992.0",
+            new(true)
+        ),
+
+        new(
+            "9007199254740993 < 10.0 ** 308 * 10.0",
+            new(true)
+        ),
+
+        // NaN is still unequal to everything and has no order
+        new(
+            """
+            x = 10.0 ** 308 * 10.0
+            nan = x - x
+            str([9007199254740993 == nan, 9007199254740993 != nan, 9007199254740993 < nan, nan <= 9007199254740993])
+            """,
+            new("[False, True, False, False]")
+        ),
+
+        // The same inside a list, and for max and min
+        new(
+            "[9007199254740993] == [9007199254740992.0]",
+            new(false)
+        ),
+
+        new(
+            "9007199254740992.0 in [9007199254740993]",
+            new(false)
+        ),
+
+        new(
+            "str(max(9007199254740992.0, 9007199254740993))",
+            new("9007199254740993")
+        ),
+
+        new(
+            "str(min(9007199254740993, 9007199254740992.0))",
+            new("9007199254740992.0")
+        ),
+
+        // Division rounds once, from the exact quotient
+        new(
+            "9007199254740993 / 3",
+            new(3002399751580331.0)
+        ),
+
+        new(
+            "9007199254740993 / 1",
+            new(9007199254740992.0)
+        ),
+
+        new(
+            "str(1 / 9007199254740993)",
+            new("1.1102230246251564e-16")
+        ),
+
+        new(
+            "9223372036854775807 / 9223372036854775806",
+            new(1.0)
+        ),
+
+        new(
+            "str(9223372036854775807 / 3)",
+            new("3.0744573456182584e+18")
+        ),
+
+        new(
+            "str(-9223372036854775807 / 7)",
+            new("-1.3176245766935393e+18")
+        ),
+
+        new(
+            "(-9223372036854775807 - 1) / -1",
+            new(9.223372036854776e+18)
+        ),
+
+        new(
+            "18014398509481985 / 2",
+            new(9007199254740992.0)
+        ),
+
+        new(
+            "True / 2",
+            new(0.5)
+        ),
+
+        #endregion
+    ];
+
+    // Indexes and ranges past 32 bits, and a bool where an int is expected. Each expected value is
+    // what CPython 3.11.0 printed for the case when run as its own process (2026-12-26).
+    static readonly IReadOnlyList<CaseExecute> ExecuteIndexAndRangeCases =
+    [
+        #region List Indexes
+
+        // A bool is an int: True is 1 and False is 0
+        new(
+            "[1, 2, 3][True]",
+            new(2)
+        ),
+
+        new(
+            "[1, 2, 3][False]",
+            new(1)
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            a[True] = 9
+            str(a)
+            """,
+            new("[1, 9, 3]")
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            a[-1] = 7
+            a[0] = 5
+            str(a)
+            """,
+            new("[5, 2, 7]")
+        ),
+
+        new(
+            "[1, 2, 3][-3]",
+            new(1)
+        ),
+
+        #endregion
+
+        #region Slices
+
+        // A bound or step past 32 bits is past either end of the list
+        new(
+            "str([1, 2, 3][4294967296:])",
+            new("[]")
+        ),
+
+        new(
+            "str([1, 2, 3][:4294967296])",
+            new("[1, 2, 3]")
+        ),
+
+        new(
+            "str([1, 2, 3][-4294967296:])",
+            new("[1, 2, 3]")
+        ),
+
+        new(
+            "str([1, 2, 3][:-4294967296])",
+            new("[]")
+        ),
+
+        new(
+            "str([1, 2, 3][::4294967296])",
+            new("[1]")
+        ),
+
+        new(
+            "str([1, 2, 3][::-4294967296])",
+            new("[3]")
+        ),
+
+        new(
+            "str([1, 2, 3][4294967297:0:-1])",
+            new("[3, 2]")
+        ),
+
+        new(
+            "str([1, 2, 3][2147483648:])",
+            new("[]")
+        ),
+
+        // A bool as a bound or a step
+        new(
+            "str([1, 2, 3][True:])",
+            new("[2, 3]")
+        ),
+
+        new(
+            "str([1, 2, 3][:True])",
+            new("[1]")
+        ),
+
+        new(
+            "str([1, 2, 3][::True])",
+            new("[1, 2, 3]")
+        ),
+
+        new(
+            "str([1, 2, 3][False:True])",
+            new("[1]")
+        ),
+
+        #endregion
+
+        #region Insert And Pop
+
+        // An index past either end means that end, whatever its size
+        new(
+            """
+            a = [1, 2, 3]
+            a.insert(4294967296, 9)
+            str(a)
+            """,
+            new("[1, 2, 3, 9]")
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            a.insert(4294967297, 9)
+            str(a)
+            """,
+            new("[1, 2, 3, 9]")
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            a.insert(-4294967296, 9)
+            str(a)
+            """,
+            new("[9, 1, 2, 3]")
+        ),
+
+        new(
+            """
+            a = []
+            a.insert(5, 1)
+            a.insert(-5, 2)
+            a.insert(1, 3)
+            str(a)
+            """,
+            new("[2, 3, 1]")
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            a.insert(True, 9)
+            str(a)
+            """,
+            new("[1, 9, 2, 3]")
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            str(a.pop(True)) + str(a)
+            """,
+            new("2[1, 3]")
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            str(a.pop(False)) + str(a)
+            """,
+            new("1[2, 3]")
+        ),
+
+        new(
+            """
+            a = [1, 2, 3]
+            str(a.pop()) + str(a.pop(0)) + str(a.pop(-1)) + str(a)
+            """,
+            new("312[]")
+        ),
+
+        #endregion
+
+        #region Ranges
+
+        // A range can be longer than any list
+        new(
+            "len(range(2 ** 31))",
+            new(2147483648)
+        ),
+
+        new(
+            "len(range(2 ** 32 + 5))",
+            new(4294967301)
+        ),
+
+        new(
+            "len(range(2 ** 63 - 1))",
+            new(9223372036854775807)
+        ),
+
+        new(
+            "len(range(0, 9223372036854775807, 2))",
+            new(4611686018427387904)
+        ),
+
+        new(
+            "len(range(9223372036854775807, -9223372036854775807 - 1, -3))",
+            new(6148914691236517205)
+        ),
+
+        new(
+            "len(range(9223372036854775807, -9223372036854775807 - 1, -9223372036854775807 - 1))",
+            new(2)
+        ),
+
+        new(
+            "len(range(5, 0))",
+            new(0)
+        ),
+
+        new(
+            "len(range(10, 0, -3))",
+            new(4)
+        ),
+
+        new(
+            "bool(range(4294967296))",
+            new(true)
+        ),
+
+        new(
+            "bool(range(-9223372036854775807 - 1, 9223372036854775807))",
+            new(true)
+        ),
+
+        // And is walked from its start, however long it is
+        new(
+            """
+            it = iter(range(3000000000))
+            str(next(it)) + ' ' + str(next(it)) + ' ' + str(next(it))
+            """,
+            new("0 1 2")
+        ),
+
+        new(
+            """
+            n = 0
+            for i in range(4294967301):
+                n = n + 1
+                if n == 9:
+                    break
+            n
+            """,
+            new(9)
+        ),
+
+        new(
+            """
+            it = iter(range(-9223372036854775807 - 1, 9223372036854775807))
+            str(next(it)) + ' ' + str(next(it))
+            """,
+            new("-9223372036854775808 -9223372036854775807")
+        ),
+
+        new(
+            """
+            it = reversed(range(8589934592))
+            str(next(it)) + ' ' + str(next(it))
+            """,
+            new("8589934591 8589934590")
+        ),
+
+        new(
+            """
+            it = reversed(range(-9223372036854775807 - 1, 9223372036854775807, 3))
+            str(next(it)) + ' ' + str(next(it))
+            """,
+            new("9223372036854775804 9223372036854775801")
+        ),
+
+        // Two values, the whole width of a 64-bit int apart
+        new(
+            """
+            it = iter(range(9223372036854775807, -9223372036854775807 - 1, -9223372036854775807 - 1))
+            str(next(it)) + ' ' + str(next(it)) + ' ' + str(next(it, 'end'))
+            """,
+            new("9223372036854775807 -1 end")
+        ),
+
+        new(
+            """
+            a = []
+            for i in range(-9223372036854775807 - 1, 9223372036854775807, 9223372036854775807):
+                a.append(i)
+            str(a)
+            """,
+            new("[-9223372036854775808, -1, 9223372036854775806]")
+        ),
+
+        new(
+            """
+            a = []
+            for i in reversed(range(-9223372036854775807 - 1, 9223372036854775807, 9223372036854775807)):
+                a.append(i)
+            str(a)
+            """,
+            new("[9223372036854775806, -1, -9223372036854775808]")
+        ),
+
+        new(
+            """
+            a = []
+            for i in range(2147483646, 2147483650):
+                a.append(i)
+            str(a)
+            """,
+            new("[2147483646, 2147483647, 2147483648, 2147483649]")
+        ),
+
+        new(
+            "str(list(reversed(range(4294967301, 4294967304))))",
+            new("[4294967303, 4294967302, 4294967301]")
+        ),
+
+        // A bool as an argument
+        new(
+            "str(range(True))",
+            new("range(0, 1)")
+        ),
+
+        new(
+            "str(range(False, True, True))",
+            new("range(0, 1)")
+        ),
+
+        new(
+            "str(list(range(True, 3)))",
+            new("[1, 2]")
         ),
 
         #endregion
@@ -4406,6 +5369,30 @@ public class LanguageFeatureTests
         yield return new TestCaseData("(2 ** 64)()", "'int' object is not callable");
         yield return new TestCaseData("for x in 2 ** 64:\n    pass", "'int' object is not iterable");
         yield return new TestCaseData("round(5, 'a')", "'str' object cannot be interpreted as an integer");
+
+        // A list index is an int, a bool or a slice, and a slice's parts are ints, bools or None.
+        yield return new TestCaseData("[1, 2, 3]['a']", "list indices must be integers or slices, not str");
+        yield return new TestCaseData("[1, 2, 3][1.0]", "list indices must be integers or slices, not float");
+        yield return new TestCaseData("[1, 2, 3][None]", "list indices must be integers or slices, not NoneType");
+        yield return new TestCaseData("a = [1, 2, 3]\na['a'] = 1", "list indices must be integers or slices, not str");
+        yield return new TestCaseData("[1, 2, 3][1.0:]", "slice indices must be integers or None or have an __index__ method");
+        yield return new TestCaseData("[1, 2, 3][:'a']", "slice indices must be integers or None or have an __index__ method");
+        yield return new TestCaseData("[1, 2, 3].insert('a', 9)", "'str' object cannot be interpreted as an integer");
+        yield return new TestCaseData("[1].pop(1.0)", "'float' object cannot be interpreted as an integer");
+
+        // pop reads its argument before it looks at the list, so this is not "pop from empty list".
+        yield return new TestCaseData("[].pop('a')", "'str' object cannot be interpreted as an integer");
+
+        yield return new TestCaseData("range(1.0)", "'float' object cannot be interpreted as an integer");
+        yield return new TestCaseData("range('a')", "'str' object cannot be interpreted as an integer");
+
+        // round() takes a number, and its digit count an int, a bool or None.
+        yield return new TestCaseData("round('2.5')", "type str doesn't define __round__ method");
+        yield return new TestCaseData("round([])", "type list doesn't define __round__ method");
+        yield return new TestCaseData("round(None)", "type NoneType doesn't define __round__ method");
+        yield return new TestCaseData("round(2.5, '1')", "'str' object cannot be interpreted as an integer");
+        yield return new TestCaseData("round(2.5, 1.0)", "'float' object cannot be interpreted as an integer");
+        yield return new TestCaseData("round(2.5, [])", "'list' object cannot be interpreted as an integer");
         yield return new TestCaseData("frozenset(1, 2)", "frozenset expected at most 1 argument, got 2");
 
         // Differ from CPython, whose iter, int and str take more arguments, and which has no

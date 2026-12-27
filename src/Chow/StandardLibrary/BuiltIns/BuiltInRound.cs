@@ -12,6 +12,7 @@ namespace Chow.StandardLibrary.BuiltIns
         const string Name = "round";
         const string MissingNumberError = "round() missing required argument 'number' (pos 1)";
         const string DigitsTypeErrorFormat = "'{0}' object cannot be interpreted as an integer";
+        const string NoRoundMethodErrorFormat = "type {0} doesn't define __round__ method";
 
         public override BuiltInSignature Signature { get; } =
             new BuiltInSignature(Name, BuiltInArity.Takes, 0, 2);
@@ -30,13 +31,27 @@ namespace Chow.StandardLibrary.BuiltIns
                 return RoundInteger(args);
             }
 
+            // Only a number rounds. Anything else would otherwise be converted to a float first,
+            // and round('2.5') is an error in Python.
+            if (args[0].DataType != DataType.Double)
+            {
+                throw new DataTypeException(
+                    string.Format(NoRoundMethodErrorFormat, DataTypeNames.GetTypeName(args[0])));
+            }
+
             var number = args[0].ToDouble();
 
-            if (args.Length == 1)
+            if (args.Length == 1 || args[1].DataType == DataType.None)
             {
                 // The nearest int, of whatever size the float is. An infinity or NaN has none,
                 // and is the error int() gives for it.
                 return PythonInt.FromDouble(Math.Round(number, MidpointRounding.ToEven));
+            }
+
+            if (!IsInteger(args[1].DataType))
+            {
+                throw new DataTypeException(
+                    string.Format(DigitsTypeErrorFormat, DataTypeNames.GetTypeName(args[1])));
             }
 
             // (CPython: float___round___impl) A digit count past 64 bits is past any digit a
@@ -49,8 +64,7 @@ namespace Chow.StandardLibrary.BuiltIns
                 return new SourceValue(isUnchanged ? number : 0.0 * number);
             }
 
-            var ndigits = (int)args[1].ToLong();
-            return new SourceValue(Math.Round(number, ndigits, MidpointRounding.ToEven));
+            return new SourceValue(PythonFloat.Round(number, args[1].ToLong()));
         }
 
         // (CPython: long_round) An int is whole already, so it rounds to itself unless digits to

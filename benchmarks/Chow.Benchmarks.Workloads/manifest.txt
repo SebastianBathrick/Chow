@@ -1,0 +1,27 @@
+# One workload per line: name category driver iterations expected
+#
+# name        the file name of its scripts in Scripts/ (.py, .lua, .js)
+# category    Execution, Interop or Startup
+# driver      how the host runs it: see WorkloadDriver in Workload.cs
+# iterations  how many times the host loops, for the drivers that loop; otherwise 0
+# expected    the result every engine must give, confirmed with CPython 3.11 by
+#             scripts/check_expected.py
+
+loop_sum         Execution  Script     0      520003
+fib              Execution  Script     0      17711
+closure_calls    Execution  Script     0      85000
+list_fill_sum    Execution  Script     0      2500000000
+dict_int_keys    Execution  Script     0      200010000
+dict_str_keys    Execution  Script     0      49995000
+string_build     Execution  Script     0      208890
+sieve            Execution  Script     0      3245
+method_calls     Execution  Script     0      442500
+float_loop       Execution  Script     0      38956
+collatz          Execution  Script     0      215015
+
+call_host        Interop    HostAdd    0      971253
+call_script      Interop    CallStep   10000  328126
+set_run_get      Interop    SetRunGet  10000  149995000
+
+startup_tiny     Startup    Startup    0      3
+startup_program  Startup    Startup    0      35

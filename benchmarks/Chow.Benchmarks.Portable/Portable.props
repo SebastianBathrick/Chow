@@ -1,0 +1,27 @@
+<Project>
+  <!-- What the three portable harness projects share: the one source file, the shared engine code,
+       and which Chow they link. -->
+
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)..\Chow.Benchmarks.Portable\Program.cs" Link="Program.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\Shared\EngineAdapter.cs" Link="Shared\EngineAdapter.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\Shared\PreparedWorkload.cs" Link="Shared\PreparedWorkload.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)..\Shared\ChowAdapter.cs" Link="Shared\ChowAdapter.cs" />
+  </ItemGroup>
+
+  <!-- The Chow being measured: this repository's source, or with -p:ChowDll=<path> a build saved
+       earlier, which is how two builds are compared. -->
+  <ItemGroup Condition="'$(ChowDll)' == ''">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\src\Chow\Chow.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ChowDll)' != ''">
+    <Reference Include="Chow">
+      <HintPath>$(ChowDll)</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\Chow.Benchmarks.Workloads\Chow.Benchmarks.Workloads.csproj" />
+  </ItemGroup>
+
+</Project>

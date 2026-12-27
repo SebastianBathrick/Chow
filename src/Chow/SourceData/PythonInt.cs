@@ -49,7 +49,8 @@ namespace Chow.SourceData
         const string DivisionOverflowError = "integer division result too large for a float";
         const string InfinityToIntError = "cannot convert float infinity to integer";
         const string NanToIntError = "cannot convert float NaN to integer";
-        const string InvalidLiteralErrorFormat = "invalid literal for int() with base 10: '{0}'";
+        // {0} is the text's repr, quotes and escapes included, as CPython shows it.
+        const string InvalidLiteralErrorFormat = "invalid literal for int() with base 10: {0}";
 
         const string FormatLimitError =
             "Exceeds the limit (4300) for integer string conversion; "
@@ -82,6 +83,10 @@ namespace Chow.SourceData
         const ulong DoubleImplicitBit = 1UL << DoubleFractionBits;
         const ulong DoubleInfinityBits = 0x7FF0000000000000UL;
         const long DoubleSignBit = long.MinValue;
+
+        // 2**53: an int of this size or less is a double exactly.
+        const long LargestExactDouble = 1L << DoublePrecision;
+        const double LargestExactDoubleAsDouble = LargestExactDouble;
 
         const int UlongBits = 64;
         const int BitsPerByte = 8;
@@ -226,6 +231,38 @@ namespace Chow.SourceData
         #region Arithmetic past 64 bits
 
         /// <summary>
+        /// <c>l + r</c>. A sum too large to hold is a <c>MemoryError</c>, as it is in CPython.
+        /// Only two ints that are each near the most a <see cref="BigInteger"/> holds get there.
+        /// </summary>
+        public static BigInteger Add(BigInteger l, BigInteger r)
+        {
+            try
+            {
+                return l + r;
+            }
+            catch (Exception e) when (e is OutOfMemoryException || e is OverflowException)
+            {
+                throw new MemoryException();
+            }
+        }
+
+        /// <summary>
+        /// <c>l - r</c>. A difference too large to hold is a <c>MemoryError</c>, as it is in
+        /// CPython.
+        /// </summary>
+        public static BigInteger Subtract(BigInteger l, BigInteger r)
+        {
+            try
+            {
+                return l - r;
+            }
+            catch (Exception e) when (e is OutOfMemoryException || e is OverflowException)
+            {
+                throw new MemoryException();
+            }
+        }
+
+        /// <summary>
         /// <c>l * r</c>. A product too large to hold is a <c>MemoryError</c>, as it is in CPython.
         /// </summary>
         public static BigInteger Multiply(BigInteger l, BigInteger r)
@@ -350,11 +387,31 @@ namespace Chow.SourceData
                 throw new ZeroDivisionException();
             }
 
+            if (!TryTrueDivide(l, r, out var result))
+            {
+                throw new OverflowErrorException(DivisionOverflowError);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// The float nearest to the exact quotient <c>l / r</c>, a tie going to the even
+        /// neighbour. <see cref="PythonFloat"/> reads and rounds floats through it, since a
+        /// decimal number is a quotient of two ints as well.
+        /// </summary>
+        /// <param name="l">The dividend.</param>
+        /// <param name="r">The divisor. Not zero.</param>
+        /// <param name="result">The quotient, as a float.</param>
+        /// <returns>False when the quotient is too large for a float.</returns>
+        public static bool TryTrueDivide(BigInteger l, BigInteger r, out double result)
+        {
             var isNegative = l.Sign < 0 != r.Sign < 0;
+            result = isNegative ? -0.0 : 0.0;
 
             if (l.IsZero)
             {
-                return isNegative ? -0.0 : 0.0;
+                return true;
             }
 
             var dividend = BigInteger.Abs(l);
@@ -366,13 +423,13 @@ namespace Chow.SourceData
 
             if (difference - 1 > DoubleMaxExponent)
             {
-                throw new OverflowErrorException(DivisionOverflowError);
+                return false;
             }
 
             // Less than half of the smallest double there is, so it rounds to zero.
             if (difference + 1 < DoubleSmallestExponent)
             {
-                return isNegative ? -0.0 : 0.0;
+                return true;
             }
 
             // Scale one side by a power of two so that the whole-number quotient has QuotientBits
@@ -384,12 +441,7 @@ namespace Chow.SourceData
                 ? BigInteger.DivRem(dividend, divisor << shift, out remainder)
                 : BigInteger.DivRem(dividend << -shift, divisor, out remainder);
 
-            if (!TryRoundToDouble((ulong)quotient, !remainder.IsZero, shift, isNegative, out var result))
-            {
-                throw new OverflowErrorException(DivisionOverflowError);
-            }
-
-            return result;
+            return TryRoundToDouble((ulong)quotient, !remainder.IsZero, shift, isNegative, out result);
         }
 
         /// <summary>
@@ -457,7 +509,8 @@ namespace Chow.SourceData
             return (long)last * BitsPerByte + BitLength(bytes[last]);
         }
 
-        static int BitLength(ulong value)
+        /// <summary>The number of bits in <paramref name="value"/>: zero for zero.</summary>
+        public static int BitLength(ulong value)
         {
             var bits = 0;
 
@@ -519,6 +572,27 @@ namespace Chow.SourceData
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Whether a 64-bit int is certain to keep its value as a float: it is no larger than
+        /// 2**53 either way. An operator that converts its int operand to a float asks first,
+        /// and works on the exact values when the answer is no.
+        /// </summary>
+        public static bool IsExactAsDouble(long value)
+        {
+            return value >= -LargestExactDouble && value <= LargestExactDouble;
+        }
+
+        /// <summary>
+        /// The same question asked of the float an int was converted to, for a caller that has
+        /// already converted it: whether the int may have been rounded on the way. It may have
+        /// when the float is 2**53 or more either way. 2**53 itself counts, because 2**53 + 1
+        /// rounds to it.
+        /// </summary>
+        public static bool MayBeRounded(double converted)
+        {
+            return converted >= LargestExactDoubleAsDouble || converted <= -LargestExactDoubleAsDouble;
         }
 
         /// <summary>
@@ -597,7 +671,7 @@ namespace Chow.SourceData
         /// <param name="isNegative">The sign of the result.</param>
         /// <param name="result">The rounded value.</param>
         /// <returns>False when the value is too large for a double.</returns>
-        static bool TryRoundToDouble(
+        public static bool TryRoundToDouble(
             ulong mantissa,
             bool isInexact,
             int exponent,
@@ -694,7 +768,7 @@ namespace Chow.SourceData
         {
             if (!TryCountDigits(text, out var digitCount))
             {
-                throw new ValueException(string.Format(InvalidLiteralErrorFormat, text));
+                throw new ValueException(string.Format(InvalidLiteralErrorFormat, StringRepresentation.Format(text)));
             }
 
             ThrowIfTooManyDigits(digitCount);
@@ -767,8 +841,11 @@ namespace Chow.SourceData
             return digitCount > 0;
         }
 
-        // The white space .NET's own number parsing skips: a space, and tab to carriage return.
-        static bool IsWhiteSpace(char c)
+        /// <summary>
+        /// The white space <c>int()</c> and <c>float()</c> allow around a number: a space, and
+        /// tab to carriage return. CPython allows white space outside ASCII as well.
+        /// </summary>
+        public static bool IsWhiteSpace(char c)
         {
             return c == ' ' || c >= '\t' && c <= '\r';
         }

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Data only: the workload scripts in each language and their expected results. It references
+       nothing, so every harness and every engine can use it on any runtime. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Chow.Benchmarks.Workloads</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="manifest.txt" LogicalName="manifest.txt" />
+    <EmbeddedResource Include="Scripts\**\*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

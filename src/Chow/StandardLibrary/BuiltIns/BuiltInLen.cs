@@ -20,9 +20,10 @@ namespace Chow.StandardLibrary.BuiltIns
             {
                 case DataType.Str:
                     return new SourceValue(value.ToString().Length);
+                case DataType.Range:
+                    return RangeLength((SourceRange)value.ToISourceObject());
                 case DataType.List:
                 case DataType.Dict:
-                case DataType.Range:
                 case DataType.DictKeys:
                 case DataType.DictValues:
                 case DataType.Set:
@@ -31,6 +32,21 @@ namespace Chow.StandardLibrary.BuiltIns
             }
 
             throw new DataTypeException($"object of type '{DataTypeNames.GetTypeName(value)}' has no len()");
+        }
+
+        // (CPython: range_len) A range can have more values than any list, so its length is
+        // read as a 64-bit count and not through the int every other length is. One with more
+        // than 2**63 - 1 values has no length CPython can report either.
+        static SourceValue RangeLength(SourceRange range)
+        {
+            var count = range.Count;
+
+            if (count > long.MaxValue)
+            {
+                throw new OverflowErrorException(PythonInt.SizeError);
+            }
+
+            return new SourceValue((long)count);
         }
     }
 }

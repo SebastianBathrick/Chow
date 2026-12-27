@@ -7,8 +7,7 @@ past it, and log what they see.
 
 The generator runs every assignment itself as it writes it, so it always knows the variables'
 values. It uses them to keep each int small enough to print (CPython refuses past 4300 digits) and
-to stay off Chow's documented differences: a float that would print in exponent form is only ever
-logged through int(), and a 64-bit int past 2**53 never meets a float in `==` or `/`.
+each float it makes inside the float range.
 """
 
 from __future__ import annotations
@@ -43,11 +42,14 @@ LOOP_STEPS = [
     ("x = x % {f} + x", lambda x, f, a, i: x % f + x),
 ]
 
-# Statements that end a program with an error. {wide} is an int past 64 bits and {huge} one past the
-# float range.
+# Statements that end a program with an error. {wide} is an int past 64 bits, {mid} a 64-bit one
+# past 32 bits and {huge} one past the float range.
 ENDERS = [
     "log.append([1, 2, 3][{wide}])",
+    "log.append([1, 2, 3][{mid}])",
     "L = [1, 2, 3]\nL[{wide}] = 0",
+    "L = [1, 2, 3]\nL[{mid}] = 0",
+    "log.append([1, 2, 3].pop({mid}))",
     "log.append('ab' * {wide})",
     "log.append({wide} * [1])",
     "log.append([1, 2, 3].pop({wide}))",
@@ -73,11 +75,6 @@ ENDERS = [
 def is_wide(value: int) -> bool:
     """True for an int that doesn't fit in 64 bits."""
     return not -(2**63) <= value < 2**63
-
-
-def is_float_safe(value: int) -> bool:
-    """False for the ints Chow compares with a float inexactly: 64-bit ones past 2**53 (a listed bug)."""
-    return is_wide(value) or abs(value) <= 2**53
 
 
 def literal(value: int) -> str:
@@ -198,34 +195,32 @@ class Writer:
     def float_conversion(self) -> None:
         x, xv = self.operand()
         if xv.bit_length() <= FLOAT_BITS:
-            self.log(f"[int(float({x})), round(float({x}))]")
+            self.log(f"[float({x}), int(float({x})), round(float({x}))]")
 
     def float_comparison(self) -> None:
         y, yv = self.operand()
         x, xv = self.near(y, yv)
-        if yv.bit_length() <= FLOAT_BITS and is_float_safe(xv):
+        if yv.bit_length() <= FLOAT_BITS:
             self.lines.append(f"f = float({y})")
             self.log(f"[{x} < f, {x} <= f, {x} == f, {x} != f, {x} > f, {x} >= f, f < {x}, f == {x}]")
 
     def float_arithmetic(self) -> None:
         x, xv = self.operand()
         if xv.bit_length() <= FLOAT_BITS:
-            self.log(f"[int({x} * 0.5), int({x} + 0.5), int(0.25 - {x}), int({x} * 1.5), int({x} / 0.75), "
+            self.log(f"[{x} * 0.5, {x} + 0.5, 0.25 - {x}, int({x} * 1.5), int({x} / 0.75), "
                      f"round({x} * 0.5), round({x} + 0.5), round(0.25 - {x}), round({x} / 0.75)]")
 
     def true_division(self) -> None:
         (x, xv), (y, yv) = self.operand(), self.operand()
-        # Chow divides two 64-bit ints as floats, which is inexact past 2**53 (a listed bug).
-        exact = is_wide(xv) or is_wide(yv) or (abs(xv) <= 2**53 and abs(yv) <= 2**53)
-        if yv != 0 and exact and abs(xv.bit_length() - yv.bit_length()) <= 800:
+        if yv != 0 and abs(xv.bit_length() - yv.bit_length()) <= 800:
             self.lines.append(f"q = {x} / {y}")
-            self.log(f"[int(q), int(q * {SCALE}), int(q * {SCALE} * {SCALE})]")
+            self.log(f"[q, int(q), int(q * {SCALE}), int(q * {SCALE} * {SCALE})]")
 
     def dict_keys(self) -> None:
         (x, xv), (y, yv) = self.operand(), self.operand()
         self.lines += [f"k = {{{x}: 1}}", f"k[{y}] = 2"]
         probes = [f"len(k)", f"k[{x}]", f"{x} in k", f"({y} + 1) in k"]
-        if is_float_safe(xv) and is_float_safe(yv) and xv.bit_length() <= FLOAT_BITS:
+        if xv.bit_length() <= FLOAT_BITS:
             # The float is the same key as the int exactly when the int converts without rounding.
             self.lines.append(f"k[float({x})] = 3")
             probes += ["len(k)", f"k[{x}]", f"float({x}) in k"]
@@ -258,9 +253,6 @@ class Writer:
 
     def sequence(self) -> None:
         x, xv = self.operand()
-        # A 64-bit int past 2**31 is cut to 32 bits as an index or a slice bound (a listed bug).
-        if not is_wide(xv) and abs(xv) > 1000:
-            return
         parts = [f"L[{x}:]", f"L[:{x}]", f"L[{x}:{x}]"]
         if xv != 0:
             parts.append(f"L[::{x}]")
@@ -310,9 +302,10 @@ class Writer:
 
     def ender(self) -> None:
         wide = self.rng.choice([1, -1]) * (2**64 + self.rng.getrandbits(self.rng.choice([8, 70])))
+        mid = self.rng.choice([1, -1]) * (2**32 + self.rng.getrandbits(self.rng.choice([8, 62])))
         # Past the float range even after the division by 3 in one of the statements.
         huge = self.rng.choice([1, -1]) * (2**1030 + self.rng.getrandbits(40))
-        self.lines.append(self.rng.choice(ENDERS).format(wide=literal(wide), huge=literal(huge)))
+        self.lines.append(self.rng.choice(ENDERS).format(wide=literal(wide), mid=literal(mid), huge=literal(huge)))
 
 
 STATEMENTS = [

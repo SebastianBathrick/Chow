@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <!-- The portable harness for WebAssembly, run under Node:
+       dotnet publish benchmarks/Chow.Benchmarks.Portable.Wasm -c Release -o <folder>
+       node <folder>/wwwroot/main.mjs -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Bench</AssemblyName>
+    <RootNamespace>Chow.Benchmarks.Portable</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <Import Project="..\Chow.Benchmarks.Portable\Portable.props" />
+
+</Project>

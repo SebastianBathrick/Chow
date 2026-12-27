@@ -26,8 +26,6 @@ namespace Chow.Interpreter.Lexing
         {
             const int SingleIndentSize = 4;
 
-            const string FloatLiteralRangeErrorFormat = "float literal out of range: {0}";
-
             // CPython 3.11's wording, hexadecimal advice included, though Chow has no such literals.
             const string IntLiteralLimitErrorFormat =
                 "Exceeds the limit (4300) for integer string conversion: value has {0} digits; "
@@ -448,35 +446,25 @@ namespace Chow.Interpreter.Lexing
     
             static object ParseNumericLiteral(bool isFloat, string lexeme, int lineNum)
             {
-                object literal;
-    
-                try
+                if (isFloat)
                 {
-                    if (isFloat)
+                    // Read by PythonFloat, so that a literal is the same float on every runtime.
+                    // One past the float range is an infinity, as in CPython.
+                    if (!PythonFloat.TryParse(lexeme, out var number))
                     {
-                        literal = double.Parse(lexeme, CultureInfo.InvariantCulture);
+                        // The lexeme is digits around a point, so the scanner logic is incorrect.
+                        throw new InvalidOperationException();
                     }
-                    else if (long.TryParse(lexeme, NumberStyles.None, CultureInfo.InvariantCulture, out var small))
-                    {
-                        literal = small;
-                    }
-                    else
-                    {
-                        literal = ParseBigIntLiteral(lexeme, lineNum);
-                    }
+
+                    return number;
                 }
-                catch (OverflowException)
+
+                if (long.TryParse(lexeme, NumberStyles.None, CultureInfo.InvariantCulture, out var small))
                 {
-                    // Only a float: an int of any size has a value.
-                    throw new ScannerException(string.Format(FloatLiteralRangeErrorFormat, lexeme), lineNum);
+                    return small;
                 }
-                catch (FormatException)
-                {
-                    // This should never occur, and if it does, the scanner logic is incorrect
-                    throw new InvalidOperationException();
-                }
-    
-                return literal;
+
+                return ParseBigIntLiteral(lexeme, lineNum);
             }
 
             // An int literal too large for 64 bits, which the compiler turns into a bigger int.

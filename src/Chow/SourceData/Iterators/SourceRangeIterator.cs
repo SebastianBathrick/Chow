@@ -10,7 +10,10 @@ namespace Chow.SourceData
 
         readonly long _step;
         long _next;
-        int _remaining;
+
+        // Unsigned, like the count it starts from: a range can have more values than a long
+        // counts.
+        ulong _remaining;
 
         public SourceRangeIterator(SourceRange range, bool isReversed)
         {
@@ -19,7 +22,8 @@ namespace Chow.SourceData
             if (isReversed)
             {
                 // CPython's range_reverse: start from the last value and step back toward the first.
-                _next = unchecked(range.Start + (_remaining - 1) * range.Step);
+                // The last value is a long, so the wrapping sum that reaches it is exact.
+                _next = unchecked(range.Start + (long)(_remaining - 1UL) * range.Step);
                 _step = unchecked(-range.Step);
             }
             else
@@ -33,7 +37,7 @@ namespace Chow.SourceData
 
         public override bool TryMoveNext(out SourceValue current)
         {
-            if (_remaining <= 0)
+            if (_remaining == 0UL)
             {
                 current = SourceValue.None;
                 return false;

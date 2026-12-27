@@ -223,6 +223,15 @@ namespace Chow.SourceData
             var rightDbl = r.ToDouble();
             var leftDbl = l.ToDouble();
 
+            // (CPython: long_true_divide) Two ints of which one is above 2**53. Converting it to
+            // a float rounded it, and the division would round again: 9007199254740993 / 3
+            // came out as 3002399751580330.5. Divided exactly, like the bigger ints. The test is
+            // on the floats, which are needed anyway, so that the ints aren't read a second time.
+            if (convDataType == DataType.Long && (PythonInt.MayBeRounded(leftDbl) || PythonInt.MayBeRounded(rightDbl)))
+            {
+                return EvaluateBigInteger(Operator.Divide, ref l, ref r);
+            }
+
             if (IsDoubleValueZero(rightDbl))
             {
                 throw new ZeroDivisionException();
@@ -437,8 +446,8 @@ namespace Chow.SourceData
 
             switch (op)
             {
-                case Operator.Add:         return new SourceValue(left + right);
-                case Operator.Subtract:    return new SourceValue(left - right);
+                case Operator.Add:         return new SourceValue(PythonInt.Add(left, right));
+                case Operator.Subtract:    return new SourceValue(PythonInt.Subtract(left, right));
                 case Operator.Multiply:    return new SourceValue(PythonInt.Multiply(left, right));
                 case Operator.Divide:      return new SourceValue(PythonInt.TrueDivide(left, right));
                 case Operator.Modulus:     return new SourceValue(PythonInt.Mod(left, right));

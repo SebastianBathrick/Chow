@@ -107,8 +107,18 @@ namespace Chow.SourceData
                 case DataType.Long:
                     return CompareLong(l.ToLong(), r.ToLong(), op);
                 case DataType.Double:
+                {
+                    var left = l.ToDouble();
+                    var right = r.ToDouble();
+
+                    if (left == right && HasIntPastDoublePrecision(ref l, ref r))
+                    {
+                        return TryCompareBigInteger(ref l, ref r, out var exact) && CompareResult(exact, op);
+                    }
+
                     // Use relational operators instead of CompareTo so NaN comparisons stay false like Python.
-                    return CompareDouble(l.ToDouble(), r.ToDouble(), op);
+                    return CompareDouble(left, right, op);
+                }
                 case DataType.BigInt:
                     return TryCompareBigInteger(ref l, ref r, out var comparison) && CompareResult(comparison, op);
                 case DataType.Str:
@@ -195,10 +205,25 @@ namespace Chow.SourceData
             }
         }
 
+        // (CPython: float_richcompare) Whether a pair that the table compares as floats holds an
+        // int above 2**53. Converting that int rounds it, so that
+        // 9007199254740993 == 9007199254740992.0 came out true. Such a pair is compared exactly,
+        // as a pair with an int past 64 bits is.
+        //
+        // Only asked of a pair that is equal as floats. Rounding an int to a float never moves
+        // it past another float, so two numbers that differ as floats are in that order exactly,
+        // and an ordinary comparison pays for one more test of two floats it already has.
+        static bool HasIntPastDoublePrecision(ref SourceValue l, ref SourceValue r)
+        {
+            return l.DataType == DataType.Long && !PythonInt.IsExactAsDouble(l.ToLong())
+                || r.DataType == DataType.Long && !PythonInt.IsExactAsDouble(r.ToLong());
+        }
+
         /// <summary>
-        /// Compares a pair of numbers of which at least one is an int past 64 bits, exactly.
-        /// Converting that int to a float to compare it, as the smaller ints are, would round it
-        /// and would fail for an int past the float range, where Python answers every pair.
+        /// Compares a pair of numbers exactly: one that holds an int past 64 bits, or an int
+        /// above 2**53 with a float. Converting the int to a float to compare it, as the smaller
+        /// ints are, would round it, and would fail for an int past the float range, where Python
+        /// answers every pair.
         /// </summary>
         /// <param name="l">The left number: a bool, an int of either size or a float.</param>
         /// <param name="r">The right number, likewise.</param>
@@ -258,7 +283,13 @@ namespace Chow.SourceData
                     case DataType.Long:
                         return l.ToLong() == r.ToLong();
                     case DataType.Double:
-                        return l.ToDouble() == r.ToDouble();
+                        if (l.ToDouble() != r.ToDouble())
+                        {
+                            return false;
+                        }
+
+                        return !HasIntPastDoublePrecision(ref l, ref r)
+                            || TryCompareBigInteger(ref l, ref r, out var exact) && exact == 0;
                     case DataType.BigInt:
                         return TryCompareBigInteger(ref l, ref r, out var comparison) && comparison == 0;
                     case DataType.Str:

@@ -34,30 +34,49 @@ namespace Chow.SourceData
 
         public override bool HasLength => true;
 
-        public override int Length => Count;
+        /// <summary>
+        /// <see cref="Count"/> where it fits in an int, and the largest int where it doesn't. For
+        /// callers that only ask whether the range is empty. <c>len()</c> reads the count itself.
+        /// </summary>
+        public override int Length => Count > int.MaxValue ? int.MaxValue : (int)Count;
 
-        public int Count
+        /// <summary>
+        /// (CPython: <c>compute_range_length</c>) How many values the range has. Two 64-bit ends
+        /// can be nearly 2**64 apart, which is more than a long holds, so the count is unsigned
+        /// and so is the arithmetic that finds it.
+        /// </summary>
+        public ulong Count
         {
             get
             {
-                long span;
+                ulong span;
+                ulong stride;
 
                 if (Step > 0)
                 {
-                    span = Stop - Start;
+                    if (Stop <= Start)
+                    {
+                        return 0UL;
+                    }
+
+                    // The difference of two longs, which always fits unsigned.
+                    span = unchecked((ulong)Stop - (ulong)Start);
+                    stride = (ulong)Step;
                 }
                 else
                 {
-                    span = Start - Stop;
+                    if (Start <= Stop)
+                    {
+                        return 0UL;
+                    }
+
+                    span = unchecked((ulong)Start - (ulong)Stop);
+
+                    // Negated unsigned, because the smallest long has no positive long.
+                    stride = unchecked(0UL - (ulong)Step);
                 }
 
-                if (span <= 0)
-                {
-                    return 0;
-                }
-
-                var absStep = Step > 0 ? Step : -Step;
-                return (int)((span + absStep - 1) / absStep);
+                return (span - 1UL) / stride + 1UL;
             }
         }
 

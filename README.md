@@ -263,3 +263,9 @@ catch (RuntimeException ex)
 ```
 
 Both derive from `ChowException`, so catching it handles any Chow error. Each error also exposes its `ErrorName` (e.g. `ZeroDivisionError`) and `LineNumber`.
+
+## Benchmarks
+
+Benchmarks live in [`benchmarks/`](benchmarks/README.md), with their own solution, `benchmarks/Chow.Benchmarks.slnx`. They are not part of `Chow.slnx` or of the NuGet package. They measure Chow on its own, and next to IronPython, MoonSharp and Jint.
+
+Those three libraries and BenchmarkDotNet are referenced by the benchmark projects only. The Chow package itself still has no dependencies.

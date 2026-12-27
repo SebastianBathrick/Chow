@@ -15,8 +15,17 @@ namespace Chow.SourceData
         const string MethodRemoveName = "remove";
         const string MethodReverseName = "reverse";
 
-        const string IndexTypeErrorFormat = "list indices must be integers, not {0}";
+        const string IndexTypeErrorFormat = "list indices must be integers or slices, not {0}";
         const string IntegerArgErrorFormat = "'{0}' object cannot be interpreted as an integer";
+        const string IndexRangeError = "list index out of range";
+        const string AssignmentIndexRangeError = "list assignment index out of range";
+        const string PopIndexRangeError = "pop index out of range";
+        const string PopFromEmptyError = "pop from empty list";
+        const string SliceIndexTypeError = "slice indices must be integers or None or have an __index__ method";
+        const string SliceStepError = "slice step cannot be zero";
+
+        // What list.pop() takes when it is given no index: the last element.
+        const long LastElementIndex = -1L;
 
         static readonly BuiltInMethodTable Methods = CreateMethods();
 
@@ -35,29 +44,49 @@ namespace Chow.SourceData
             switch (key.DataType)
             {
                 case DataType.Long:
-                    return this[(int)key.ToLong()];
+                    return _elements[FindPosition(key.ToLong(), IndexRangeError)];
                 case DataType.Slice:
                 {
                     var slice = (SourceSlice)key.ToISourceObject();
                     return GetSlice(slice.Start, slice.Stop, slice.Step);
                 }
                 default:
-                    throw InvalidIndex(key);
+                    return _elements[FindPosition(ToIndex(key), IndexRangeError)];
             }
 
         }
 
         public override void SetItem(SourceValue key, SourceValue value)
         {
-            if (key.DataType != DataType.Long)
-            {
-                throw InvalidIndex(key);
-            }
-
-            this[(int)key.ToLong()] = value;
+            var index = key.DataType == DataType.Long ? key.ToLong() : ToIndex(key);
+            _elements[FindPosition(index, AssignmentIndexRangeError)] = value;
         }
 
-        // The error for an index that isn't an int that fits in 64 bits.
+        // (CPython: PyNumber_AsSsize_t) The index that a subscript other than a 64-bit int
+        // stands for. Only a bool has one: it is an int in Python, so a[True] is a[1].
+        static long ToIndex(SourceValue key)
+        {
+            if (key.DataType == DataType.Bool)
+            {
+                return key.ToLong();
+            }
+
+            throw InvalidIndex(key);
+        }
+
+        // (CPython: the Py_ssize_t argument converter) The same for the index given to insert
+        // or pop, which words its errors differently.
+        static long ToIndexArgument(SourceValue arg)
+        {
+            if (arg.DataType == DataType.Long || arg.DataType == DataType.Bool)
+            {
+                return arg.ToLong();
+            }
+
+            throw InvalidIndexArgument(arg);
+        }
+
+        // The error for an index that isn't a bool or an int that fits in 64 bits.
         static RuntimeException InvalidIndex(SourceValue key)
         {
             // CPython turns the index into a machine integer before it looks at the list, so an
@@ -71,7 +100,8 @@ namespace Chow.SourceData
                 string.Format(IndexTypeErrorFormat, DataTypeNames.GetTypeName(key)));
         }
 
-        // The error for a method's index argument that isn't an int that fits in 64 bits.
+        // The error for a method's index argument that isn't a bool or an int that fits in 64
+        // bits.
         static RuntimeException InvalidIndexArgument(SourceValue arg)
         {
             if (arg.DataType == DataType.BigInt)
@@ -123,26 +153,28 @@ namespace Chow.SourceData
         {
             get
             {
-                var idx = NormalizeIndex(index);
-                return _elements[idx];
+                return _elements[FindPosition(index, IndexRangeError)];
             }
             set
             {
-                var idx = NormalizeIndex(index);
-                _elements[idx] = value;
+                _elements[FindPosition(index, AssignmentIndexRangeError)] = value;
             }
         }
 
-        int NormalizeIndex(int index)
+        // (CPython: list_subscript, list_ass_subscript) Where an index points: counted from the
+        // front, or from the back when it is negative. Worked out in 64 bits. An index that
+        // doesn't fit in 32 bits is still an index, and is out of range, where a cast to int
+        // would keep its low bits and find an element.
+        int FindPosition(long index, string rangeError)
         {
-            var idx = index < 0 ? _elements.Count + index : index;
+            var position = index < 0L ? index + _elements.Count : index;
 
-            if (idx < 0 || idx >= _elements.Count)
+            if (position < 0L || position >= _elements.Count)
             {
-                throw new IndexException("list index out of range");
+                throw new IndexException(rangeError);
             }
 
-            return idx;
+            return (int)position;
         }
 
         // The argument counts are checked against the signatures in CreateMethods before any of
@@ -159,59 +191,39 @@ namespace Chow.SourceData
             return SourceValue.None;
         }
 
+        // (CPython: ins1) An index past either end of the list means that end.
         SourceValue Insert(SourceValue[] args)
         {
-            if (args[0].DataType != DataType.Long)
+            var index = ToIndexArgument(args[0]);
+
+            if (index < 0L)
             {
-                throw InvalidIndexArgument(args[0]);
+                index = Math.Max(0L, index + _elements.Count);
+            }
+            else if (index > _elements.Count)
+            {
+                index = _elements.Count;
             }
 
-            var idx = (int)args[0];
-
-            if (idx < 0)
-            {
-                idx = Math.Max(0, _elements.Count + idx);
-            }
-            else if (idx > _elements.Count)
-            {
-                idx = _elements.Count;
-            }
-
-            _elements.Insert(idx, args[1]);
+            _elements.Insert((int)index, args[1]);
             return SourceValue.None;
         }
 
+        // (CPython: list_pop_impl)
         SourceValue Pop(SourceValue[] args)
         {
+            // Read before the list is looked at, as CPython converts arguments before it runs
+            // the method: [].pop('a') is a TypeError, not an IndexError.
+            var index = args.Length == 1 ? ToIndexArgument(args[0]) : LastElementIndex;
+
             if (_elements.Count == 0)
             {
-                throw new IndexException("pop from empty list");
+                throw new IndexException(PopFromEmptyError);
             }
 
-            var index = _elements.Count - 1;
-
-            if (args.Length == 1)
-            {
-                if (args[0].DataType != DataType.Long)
-                {
-                    throw InvalidIndexArgument(args[0]);
-                }
-
-                index = (int)args[0];
-
-                if (index < 0)
-                {
-                    index = _elements.Count + index;
-                }
-
-                if (index < 0 || index >= _elements.Count)
-                {
-                    throw new IndexException("pop index out of range");
-                }
-            }
-
-            var value = _elements[index];
-            _elements.RemoveAt(index);
+            var position = FindPosition(index, PopIndexRangeError);
+            var value = _elements[position];
+            _elements.RemoveAt(position);
 
             return value;
         }
@@ -343,7 +355,7 @@ namespace Chow.SourceData
 
             if (step == 0)
             {
-                throw new ValueException("slice step cannot be zero");
+                throw new ValueException(SliceStepError);
             }
 
             int lower;
@@ -449,12 +461,21 @@ namespace Chow.SourceData
                 return PythonInt.Sign(ref value) < 0 ? int.MinValue : int.MaxValue;
             }
 
-            if (value.DataType != DataType.Long)
+            if (value.DataType != DataType.Long && value.DataType != DataType.Bool)
             {
-                throw new DataTypeException("slice indices must be integers or None");
+                throw new DataTypeException(SliceIndexTypeError);
             }
 
-            return (int)value;
+            // A 64-bit int past 32 bits is past either end of any list as well, so it is
+            // clamped like the bigger ones. A cast would keep its low bits.
+            var index = value.ToLong();
+
+            if (index > int.MaxValue)
+            {
+                return int.MaxValue;
+            }
+
+            return index < int.MinValue ? int.MinValue : (int)index;
         }
 
         public override string ToRepresentation()

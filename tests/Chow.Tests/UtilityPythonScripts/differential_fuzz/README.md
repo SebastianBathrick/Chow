@@ -3,6 +3,8 @@
 Chow reproduces CPython 3.11's dict and set internals, so iteration order, which element of two
 equal ones survives, and when a mutation during iteration raises, all match CPython exactly. Its
 ints grow to any size as CPython's do, and are held in two different ways either side of 64 bits.
+It works out a float's text, `float()` of a string and `round()` itself, so that they match
+CPython on every runtime.
 Unit tests check chosen cases. These scripts check random ones: they generate thousands of
 programs, run each through CPython and through Chow, and compare the results.
 
@@ -44,6 +46,7 @@ Useful options:
 | `set-literals-names` | Set displays with strings that CPython may already have interned: names in the program, and single characters |
 | `set-algebra` | `\| & - ^` and `< <= > >=` on sets, their methods, `dict_keys` set operations from either side, and `& \| ^` on ints and bools |
 | `ints` | Ints near the 64-bit edge and far past it: `+ - * // % **`, `& \| ^`, comparison with ints and floats, `/` and `float()` rounding, `int()` and `str()`, `round()`, ints as dict keys and set members (CPython hashes them modulo 2**61 - 1), constant folding in set displays, slices, and the `OverflowError`, `IndexError` and `ValueError` an int too large for its use raises |
+| `floats` | A float's text in `str()`, lists and f-strings; `float()` of decimal text of any length, of text exactly halfway between two floats, and of the names for infinity and NaN; `round()` to a number of digits, with ties; an int beside a float above 2**53 in comparison and `/`; list indexes, slice bounds, `insert` and `pop` positions past 32 bits; ranges of up to 2**64 values in `len()`, `iter()` and `reversed()`; bools as indexes, digit counts and `range()` arguments; the errors each of these raises |
 | `set-literals-startup` | **Not gated.** Set displays with longer names CPython interns at startup, which Chow can't know about. Reports its match rate (about 97%); see `CPYTHON_DIFFERENCES.md` |
 
 ## Results
@@ -76,15 +79,16 @@ The index picks a program in the file (default 0).
   variables are single letters, which never affect interning.
 - **Whole programs.** Each program compiles as one module, as Chow compiles it. Compiling parts
   separately would stop CPython sharing constants between them.
-- **Documented differences are avoided, not matched.** The generators don't produce floats that
-  print in exponent form, ordering comparisons between unorderable types, or wrong method arity.
+- **Documented differences are avoided, not matched.** The generators don't produce `**`, `%` or
+  `//` between floats, ordering comparisons between unorderable types, or wrong method arity.
   Chow differs from CPython on each of these, as `CPYTHON_DIFFERENCES.md` lists.
 - **Ints that are too large to print.** CPython won't convert an int of more than 4300 digits to
   text, and a result is the log as text. The `ints` generator runs each assignment itself as it
-  writes it, so it knows every variable's value and keeps each one small enough. It uses the same
-  knowledge to stay off the listed int bugs: a 64-bit int past 2**53 never meets a float in `==`
-  or `/`, and one past 1000 is never an index or a slice bound. A float is only logged through
-  `int()`.
+  writes it, so it knows every variable's value and keeps each one small enough.
+- **Floats are compared through their text.** A logged float prints as the shortest digits that
+  read back as that float, so two floats that differ at all print differently. The `floats`
+  generator also works out each value it writes: it never divides by zero, and never puts a NaN in
+  a set or a dict, where CPython hashes it by its address.
 
 ## Adding a suite
 

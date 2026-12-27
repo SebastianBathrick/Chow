@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Chow next to IronPython, MoonSharp and Jint, measured with BenchmarkDotNet. The three
+       libraries are dependencies of this project only. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Chow.Benchmarks.Comparison</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+    <PackageReference Include="IronPython" />
+    <PackageReference Include="Jint" />
+    <PackageReference Include="MoonSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Chow\Chow.csproj" />
+    <ProjectReference Include="..\Chow.Benchmarks.Workloads\Chow.Benchmarks.Workloads.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\EngineAdapter.cs" Link="Shared\EngineAdapter.cs" />
+    <Compile Include="..\Shared\PreparedWorkload.cs" Link="Shared\PreparedWorkload.cs" />
+    <Compile Include="..\Shared\ChowAdapter.cs" Link="Shared\ChowAdapter.cs" />
+  </ItemGroup>
+
+</Project>

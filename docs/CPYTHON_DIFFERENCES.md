@@ -12,11 +12,17 @@ type, `iter` with two arguments, `int` with a base and conversion error messages
 at the end of input.
 On 2026-12-26 ints stopped being limited to 64 bits. The rows that described wrapping were removed,
 and these were added or changed and run that day: `**` and `range()` at their size limits, the
-4300-digit limit, `int()` of underscored or non-ASCII digits, int with float in `==`, ordering and
-`/`, `0 ** -1`, `round()` of a float with negative digits, range lengths, list indexes and slice
-bounds past 32 bits, a bool as an index, `pop()` on an empty list, and `is` between equal ints.
-The rows on float output and on `float()` of a string past the float range were run on .NET 10,
-.NET Framework 4.8 and Unity's Mono that day, and `round()` of a float with `None` on .NET 10.
+4300-digit limit, `int()` and `float()` of text with underscores or outside ASCII, the
+`ZeroDivisionError` messages, float truthiness, and `is` between equal ints.
+Later that day Chow began to work out a float's text, `float()` of a string and `round()` itself,
+and to handle indexes and range lengths past 32 bits. That removed the rows on float output (the
+exponent letter, the digits on .NET Framework and Mono, 1e16, infinity and NaN), `float('inf')`,
+`float()` past the float range, `round()` with digits, with `None` and with negative digits, int
+with float above 2**53 in `==`, ordering and `/`, range lengths, list indexes and slice bounds
+past 32 bits, a bool as an index or a `range()` argument, and `pop()` on an empty list. Each
+removed example was run through both interpreters first, and float text, `float()` and `round()`
+were compared with CPython on .NET 10, .NET Framework 4.8 and Unity's Mono. The rows on float `%`,
+float `**` overflow and complex results were run again, because Chow now prints `nan` and `inf`.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N`
 suffix is left out.
 
@@ -82,22 +88,12 @@ fail with `NameError` rather than `SyntaxError`.
 |---|---|---|---|---|
 | `**` whose result could pass 2**31 - 1 bits (256 MB), the most a .NET `BigInteger` holds | `2 ** 1073741824 > 0` | `True`, after building a 128 MB int | `MemoryError`, raised before computing anything whenever the base's bit length times the exponent passes that size | Value model |
 | The 4300-digit limit on converting between int and str can't be raised | `str(10 ** 4300)` | `ValueError: Exceeds the limit (4300) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit`, unless the program raised the limit | the same `ValueError`, always. There is no `sys`, though the message names it | By design |
-| Float `%` adds the divisor and reduces again, which loses precision | `0.1 % 3.0`, `5.0 % (10.0 ** 308 * 10.0)` | `0.1`, `5.0` | `0.10000000000000009`, `NaN.0` | Bug |
-| `int()` of a string with underscores or non-ASCII digits | `int('1_000')`, `int('٣')` | `1000`, `3` | `ValueError: invalid literal for int() with base 10: '1_000'`, and the same for `'٣'` | Not supported |
-| `==` and ordering between a 64-bit int and a float above 2**53 convert the int to float | `9007199254740993 == 9007199254740992.0`, `9007199254740993 > 9007199254740992.0` | `False`, `True` | `True`, `False` (an int past 64 bits compares exactly, and so do dict keys) | Bug |
-| `/` between two 64-bit ints divides them as floats, which rounds twice above 2**53 | `9007199254740993 / 3` | `3002399751580331.0` | `3002399751580330.5` (correctly rounded when either int is past 64 bits) | Bug |
-| Exponent letter in float output | `str(10.0 ** 17)` | `1e+17` | `1E+17` | Bug |
-| Float output has 15 significant digits on .NET Framework and Unity's Mono | `str(0.1 + 0.2)`, `str(-0.0)`, `str(1000000000000000.0)` | `0.30000000000000004`, `-0.0`, `1000000000000000.0` | The same on .NET 10. On .NET Framework 4.8 and Unity's Mono: `0.3`, `0.0`, `1E+15`. Only the text differs: `0.1 + 0.2 == 0.3` is `False` on each | Bug |
-| Floats from 1e16 up to 1e17 | `str(10.0 ** 16)` | `1e+16` | `10000000000000000.0` | Bug |
-| Infinity and NaN output | `str(10.0 ** 308 * 10.0)`, `str(float('nan'))` | `inf`, `nan` | `Infinity.0`, `NaN.0` | Bug |
-| Parsing infinity | `float('inf')` | `inf` | `ValueError: could not convert string to float: 'inf'` | Bug |
-| `float()` of a string of digits past the float range | `float('1' * 400)` | `inf` | `Infinity.0` on .NET 10. On .NET Framework 4.8 and Unity's Mono: `ValueError: could not convert string to float: '111…'` | Bug |
-| Float overflow in `**` | `10.0 ** 400` | `OverflowError` | `Infinity.0` | Bug |
-| Complex numbers | `(-8) ** (1 / 3)` | a `complex` | `NaN.0` | Not supported |
-| `ZeroDivisionError` messages | `1 // 0`, `1 % 0`, `1.0 // 0.0`, `0 ** -1` | `integer division or modulo by zero`, `integer modulo by zero`, `float floor division by zero`, `0.0 cannot be raised to a negative power` | `division by zero` for all | Bug |
-| `round()` with digits | `round(2.675, 2)` | `2.67` (2.675 is stored as 2.67499…) | `2.68` | Bug |
-| `round()` of a float with `None` for the digits | `round(2.5, None)` | `2` | `TypeError: Cannot convert NoneType to int` (`round(2, None)`, of an int, is `2`) | Bug |
-| `round()` of a float with negative digits | `round(1234.5, -2)` | `1200.0` | The host gets a .NET `System.ArgumentOutOfRangeException`, not a Chow error. (`round()` of an int with negative digits works: `round(1234, -2)` is `1200`.) | Bug |
+| Float `%` adds the divisor and reduces again, which loses precision | `0.1 % 3.0`, `5.0 % (10.0 ** 308 * 10.0)` | `0.1`, `5.0` | `0.10000000000000009`, `nan` | Bug |
+| `int()` and `float()` of a string with underscores, or with digits or white space outside ASCII | `int('1_000')`, `int('٣')`, `float('1_000.5')`, `float('１２')`, and `float()` of `1.5` after a no-break space | `1000`, `3`, `1000.5`, `12.0`, `1.5` | `ValueError: invalid literal for int() with base 10: '1_000'`, and the same for `'٣'`. `ValueError: could not convert string to float: '1_000.5'`, and the same for the other two | Not supported |
+| Float overflow in `**` | `10.0 ** 400` | `OverflowError` | `inf` | Bug |
+| Complex numbers | `(-8) ** (1 / 3)` | a `complex` | `nan` | Not supported |
+| `ZeroDivisionError` messages | `1 // 0`, `1 % 0`, `1.0 / 0`, `1.0 // 0.0`, `0 ** -1` | `integer division or modulo by zero`, `integer modulo by zero`, `float division by zero`, `float floor division by zero`, `0.0 cannot be raised to a negative power` | `division by zero` for all | Bug |
+| A float within 1e-15 of zero is false | `bool(0.0000000000000001)`, `bool(float('1e-300'))` | `True`, `True` | `False`, `False` (`0.0000000000000001 == 0.0` is `False` in both) | Bug |
 | Attributes on numbers | `(1).real` | `1` | `AttributeError` | Not supported |
 
 ## Strings
@@ -124,10 +120,6 @@ fail with `NameError` rather than `SyntaxError`.
 | Range indexing, slicing and `in` | `range(5)[2]`, `2 in range(5)` | `2`, `True` | `TypeError` | Not supported |
 | Range equality | `range(3) == range(3)` | `True` | `False` (compares identity) | Bug |
 | A range holds 64-bit ints | `range(2 ** 64)` | `range(0, 18446744073709551616)` | `OverflowError: Python int too large to convert to C ssize_t` | Value model |
-| Length of a range with more than 2**31 - 1 values is cut to 32 bits | `len(range(2 ** 31))`, `len(range(2 ** 32 + 5))`, `len(range(-9223372036854775807 - 1, 0, 1))` | `2147483648`, `4294967301`, `OverflowError: Python int too large to convert to C ssize_t` | `-2147483648`, `5`, `0` | Bug |
-| A list index or slice bound from 2**31 to 2**63 - 1 is cut to 32 bits | `[1, 2, 3][4294967296]`, `[1, 2, 3][4294967296:]`, `[1, 2, 3][::4294967296]` | `IndexError: list index out of range`, `[]`, `[1]` | `1`, `[1, 2, 3]`, `ValueError: slice step cannot be zero` (an int past 64 bits is handled as in CPython) | Bug |
-| A bool as a list index or a `range()` argument | `[1, 2, 3][True]`, `range(True)` | `2`, `range(0, 1)` | `TypeError: list indices must be integers, not bool`, `TypeError: 'bool' object cannot be interpreted as an integer` | Bug |
-| `pop()` on an empty list reports that before a bad argument | `[].pop('a')`, `[].pop(2 ** 64)` | `TypeError: 'str' object cannot be interpreted as an integer`, `OverflowError: Python int too large to convert to C ssize_t` | `IndexError: pop from empty list` for both | Bug |
 | Repeating a string or list past 2**31 - 1 items, the most a .NET string or list holds | `'a' * 3000000000`, `'ab' * 9223372036854775807` | a 3 GB string when there is memory for it, `OverflowError: repeated string is too long` | `MemoryError` for both | Value model |
 | Hashing ranges, functions, classes, instances and built-ins | `{range(3): 1}`, `{f: 1}`, `{P(): 1}`, `{len: 1}`, `{int: 1}`, `{[].append: 1}` | works | `TypeError: unhashable type` | Not supported |
 | Containers check identity before `==` | `x = float('nan')` then `[x] == [x]`, `x in [x]` | `True`, `True` | `False`, `False` | Bug |

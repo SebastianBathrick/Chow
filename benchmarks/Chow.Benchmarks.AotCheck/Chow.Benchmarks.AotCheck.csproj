@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Does a library run when the host is published with Native AOT? Built once per library:
+       -p:Engine=Chow, IronPython, MoonSharp or Jint picks the package and the adapter.
+       scripts/aot_check.py publishes and runs all four. Nothing here is timed. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>AotCheck</AssemblyName>
+    <RootNamespace>Chow.Benchmarks.AotCheck</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Engine Condition="'$(Engine)' == ''">Chow</Engine>
+    <DefineConstants>$(DefineConstants);ENGINE_$(Engine.ToUpperInvariant())</DefineConstants>
+    <!-- Show every trim and AOT warning a library causes, one line each, so they can be counted. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\Shared\EngineAdapter.cs" Link="Shared\EngineAdapter.cs" />
+    <Compile Include="..\Shared\PreparedWorkload.cs" Link="Shared\PreparedWorkload.cs" />
+    <ProjectReference Include="..\Chow.Benchmarks.Workloads\Chow.Benchmarks.Workloads.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Engine)' == 'Chow'">
+    <Compile Include="..\Shared\ChowAdapter.cs" Link="Shared\ChowAdapter.cs" />
+    <ProjectReference Include="..\..\src\Chow\Chow.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Engine)' == 'IronPython'">
+    <Compile Include="..\Chow.Benchmarks.Comparison\Engines\IronPythonAdapter.cs" Link="Engines\IronPythonAdapter.cs" />
+    <PackageReference Include="IronPython" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Engine)' == 'MoonSharp'">
+    <Compile Include="..\Chow.Benchmarks.Comparison\Engines\MoonSharpAdapter.cs" Link="Engines\MoonSharpAdapter.cs" />
+    <PackageReference Include="MoonSharp" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Engine)' == 'Jint'">
+    <Compile Include="..\Chow.Benchmarks.Comparison\Engines\JintAdapter.cs" Link="Engines\JintAdapter.cs" />
+    <PackageReference Include="Jint" />
+  </ItemGroup>
+
+</Project>

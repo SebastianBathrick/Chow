@@ -470,3 +470,6 @@ skills-lock.json
 .aiignore
 .vscode/launch.json
 .vscode/tasks.json
+
+# Benchmark runs are kept private: see benchmarks/README.md
+benchmarks/results/

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A Stopwatch harness with no packages, for the runtimes BenchmarkDotNet doesn't reach:
+       .NET Framework, Unity's Mono, and (through the two sibling projects) Native AOT and
+       WebAssembly. Chow only. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net10.0;net48</TargetFrameworks>
+    <AssemblyName>Bench</AssemblyName>
+    <RootNamespace>Chow.Benchmarks.Portable</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Unity's mono.exe is a 32-bit build, so the net48 exe is too. -->
+    <PlatformTarget Condition="'$(TargetFramework)' == 'net48'">x86</PlatformTarget>
+    <!-- Nothing in this folder is picked up by default. A Chow.dll lying in an output folder under
+         it would otherwise be linked in place of the one -p:ChowDll names. -->
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+
+  <Import Project="Portable.props" />
+
+</Project>

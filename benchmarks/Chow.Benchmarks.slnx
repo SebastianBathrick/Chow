@@ -1,0 +1,10 @@
+<Solution>
+    <Project Path="../src/Chow/Chow.csproj" />
+    <Project Path="Chow.Benchmarks.Workloads/Chow.Benchmarks.Workloads.csproj" />
+    <Project Path="Chow.Benchmarks/Chow.Benchmarks.csproj" />
+    <Project Path="Chow.Benchmarks.Comparison/Chow.Benchmarks.Comparison.csproj" />
+    <Project Path="Chow.Benchmarks.Portable/Chow.Benchmarks.Portable.csproj" />
+    <Project Path="Chow.Benchmarks.Portable.Aot/Chow.Benchmarks.Portable.Aot.csproj" />
+    <Project Path="Chow.Benchmarks.Portable.Wasm/Chow.Benchmarks.Portable.Wasm.csproj" />
+    <Project Path="Chow.Benchmarks.AotCheck/Chow.Benchmarks.AotCheck.csproj" />
+</Solution>
