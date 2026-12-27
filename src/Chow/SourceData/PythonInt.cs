@@ -384,7 +384,7 @@ namespace Chow.SourceData
                 ? BigInteger.DivRem(dividend, divisor << shift, out remainder)
                 : BigInteger.DivRem(dividend << -shift, divisor, out remainder);
 
-            if (!TryRoundToDouble((ulong)quotient, false, shift, isNegative, out var result))
+            if (!TryRoundToDouble((ulong)quotient, !remainder.IsZero, shift, isNegative, out var result))
             {
                 throw new OverflowErrorException(DivisionOverflowError);
             }
