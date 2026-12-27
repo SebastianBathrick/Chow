@@ -18,6 +18,9 @@ namespace Chow.Interpreter.Compilation
         // Shared with the compilers of nested functions and methods, as CPython shares its constant cache.
         readonly ConstantSetCache _constantSets;
 
+        // The slots of the function being compiled. Null when its variables are kept by name.
+        readonly LocalSlotTable _localSlots;
+
         List<int> _pendingEndJumps;
 
         sealed class LoopContext
@@ -38,7 +41,8 @@ namespace Chow.Interpreter.Compilation
 
         Compiler(Node root, ConstantSetCache constantSets)
         {
-            _bytecodeChunk = new BytecodeChunkBuilder();
+            _localSlots = CreateLocalSlots(root);
+            _bytecodeChunk = new BytecodeChunkBuilder(_localSlots);
             _root = root;
             _constantSets = constantSets;
             _pendingEndJumps = new List<int>();
@@ -71,9 +75,7 @@ namespace Chow.Interpreter.Compilation
             for (var i = funcNode.Params.Count - 1; i >= 0; i--)
             {
                 var param = (NameNode)funcNode.Params[i];
-                var paramNameIdx = _bytecodeChunk.RegisterVariableName(param.Name);
-
-                _bytecodeChunk.Add(OperationCode.AssignLocal, param.LineNumber, paramNameIdx);
+                AddVariableAssign(param.Name, ScopeType.Local, param.LineNumber);
             }
 
             CompileTargetNode(funcNode.Block);
@@ -209,10 +211,8 @@ namespace Chow.Interpreter.Compilation
             _bytecodeChunk.Add(OperationCode.PushNewSourceFunction, funcNode.LineNumber);
 
             // Create a variable with the function's name and initialize it to the function object.
-            var varNameIdx = _bytecodeChunk.RegisterVariableName(funcNode.Name);
-
             // The global/nonlocal resolution is determined during semantic analysis.
-            _bytecodeChunk.Add(GetScopeAssignOpCode(funcNode.Resolution), funcNode.LineNumber, varNameIdx);
+            AddVariableAssign(funcNode.Name, funcNode.Resolution, funcNode.LineNumber);
         }
 
         void CompileClassDeclaration(ClassNode classNode)
@@ -255,10 +255,8 @@ namespace Chow.Interpreter.Compilation
                 classNode.ClassVariables.Count);
 
             // Create a variable with the class's name and initialize it to the class object.
-            var varNameIdx = _bytecodeChunk.RegisterVariableName(classNode.ClassName);
-
             // The global/nonlocal resolution is determined during semantic analysis.
-            _bytecodeChunk.Add(GetScopeAssignOpCode(classNode.Resolution), classNode.LineNumber, varNameIdx);
+            AddVariableAssign(classNode.ClassName, classNode.Resolution, classNode.LineNumber);
         }
 
         void CompileVariableAssign(AssignStatementNode assignStatementNode)
@@ -267,8 +265,8 @@ namespace Chow.Interpreter.Compilation
              *
              * Variable semantics have been verified by SemanticAnalysis between parsing and
              * compilation. The Resolution stamp on this node selects which opcode is emitted:
-             * Local → AssignLocal, Global → AssignGlobal,
-             * NonLocal → AssignNonLocal.
+             * Local → AssignLocalSlot when the name has a slot and AssignLocal when it doesn't,
+             * Global → AssignGlobal, NonLocal → AssignNonLocal.
              *
              * [HOW VARIABLE ASSIGNMENTS WORK]
              *
@@ -280,7 +278,8 @@ namespace Chow.Interpreter.Compilation
              *
              * 2. Use the current Operation.Operand to get the variable's name stored as a string inside BytecodeChunk during
              *    compile-time (i.e., the compilation logic code below). It's stored this way so Operations don't have
-             *    to store the identifiers themselves.
+             *    to store the identifiers themselves. For AssignLocalSlot the operand is the variable's slot in the
+             *    current frame's scope, so no name is involved and step 3 is a store into that slot.
              *
              * 3. Routes the assign through CallStack to the scope selected by the opcode: the current frame's scope
              *    for Local, the module scope for Global, or the nearest enclosing function scope for NonLocal.
@@ -288,13 +287,10 @@ namespace Chow.Interpreter.Compilation
 
             CompileTargetNode(assignStatementNode.Expression);
 
-            // If a variable with the same name already exists in the bytecodeChunk, the index of the existing variable will be returned.
-            // Otherwise, the new variable will be added to the bytecodeChunk and its new index will be returned.
-            var varNameIdx = _bytecodeChunk.RegisterVariableName(assignStatementNode.Name);
-            _bytecodeChunk.Add(
-                GetScopeAssignOpCode(assignStatementNode.Resolution),
-                assignStatementNode.LineNumber,
-                varNameIdx);
+            AddVariableAssign(
+                assignStatementNode.Name,
+                assignStatementNode.Resolution,
+                assignStatementNode.LineNumber);
         }
 
         void CompileReturnStatement(ReturnStatementNode returnStatementNode)
@@ -440,11 +436,7 @@ namespace Chow.Interpreter.Compilation
             var exitJumpIdx = _bytecodeChunk.InstructionCount - 1;
 
             // 3. Bind the freshly pushed value to the loop variable.
-            var targetNameIdx = _bytecodeChunk.RegisterVariableName(forNode.Target.Name);
-            _bytecodeChunk.Add(
-                GetScopeAssignOpCode(forNode.Target.Resolution),
-                forNode.Target.LineNumber,
-                targetNameIdx);
+            AddVariableAssign(forNode.Target.Name, forNode.Target.Resolution, forNode.Target.LineNumber);
 
             var loopContext = new LoopContext
             {
@@ -530,9 +522,7 @@ namespace Chow.Interpreter.Compilation
 
         void CompileVariableFactor(NameNode varFactorNode)
         {
-            // Register to have its own constant in case the variable with this name is declared in a previous environment
-            var varNameIdx = _bytecodeChunk.RegisterVariableName(varFactorNode.Name);
-            _bytecodeChunk.Add(GetScopeReadOpCode(varFactorNode.Resolution), varFactorNode.LineNumber, varNameIdx);
+            AddVariableRead(varFactorNode.Name, varFactorNode.Resolution, varFactorNode.LineNumber);
         }
 
         void CompileExpression(ExpressionNode expressionNode)
@@ -725,6 +715,51 @@ namespace Chow.Interpreter.Compilation
         #endregion
 
         #region Helper Methods
+
+        static LocalSlotTable CreateLocalSlots(Node root)
+        {
+            // A module's variables are kept by name, because the host reads and sets them by name.
+            return root is FunctionNode funcNode && funcNode.LocalNames.Count <= LocalSlotTable.MaxSlots
+                ? new LocalSlotTable(funcNode.LocalNames)
+                : null;
+        }
+
+        // Emits the instruction that pops a value into the variable called `name`.
+        void AddVariableAssign(string name, ScopeType resolution, int line)
+        {
+            if (TryGetLocalSlot(name, resolution, out var slot))
+            {
+                _bytecodeChunk.Add(OperationCode.AssignLocalSlot, line, slot);
+                return;
+            }
+
+            // If the name is already registered in the chunk its existing index is returned.
+            var nameIdx = _bytecodeChunk.RegisterVariableName(name);
+            _bytecodeChunk.Add(GetScopeAssignOpCode(resolution), line, nameIdx);
+        }
+
+        // Emits the instruction that pushes the value of the variable called `name`.
+        void AddVariableRead(string name, ScopeType resolution, int line)
+        {
+            if (TryGetLocalSlot(name, resolution, out var slot))
+            {
+                _bytecodeChunk.Add(OperationCode.PushLocalSlotValue, line, slot);
+                return;
+            }
+
+            // Registered here too, in case the variable is declared in an enclosing scope.
+            var nameIdx = _bytecodeChunk.RegisterVariableName(name);
+            _bytecodeChunk.Add(GetScopeReadOpCode(resolution), line, nameIdx);
+        }
+
+        // ScopeType.Local only means the name isn't declared global or nonlocal, so whether it is one
+        // of the function's own locals is looked up. It is looked up by name, and not stamped on the
+        // node, because semantic analysis doesn't visit the names inside an f-string.
+        bool TryGetLocalSlot(string name, ScopeType resolution, out int slot)
+        {
+            slot = -1;
+            return resolution == ScopeType.Local && _localSlots != null && _localSlots.TryGetSlot(name, out slot);
+        }
 
         static OperationCode GetScopeAssignOpCode(ScopeType resolution)
         {

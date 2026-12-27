@@ -147,6 +147,12 @@ namespace Chow.Interpreter.VM
                         break;
 
                     // -- Variable Operations ---------------------------------------------------------
+                    case OperationCode.AssignLocalSlot:
+                        ExecuteAssignLocalSlot(instr.Operand);
+                        break;
+                    case OperationCode.PushLocalSlotValue:
+                        ExecutePushLocalSlotValue(instr.Operand);
+                        break;
                     case OperationCode.AssignLocal:
                         ExecuteAssignVariable(instr.Operand);
                         break;
@@ -386,6 +392,34 @@ namespace Chow.Interpreter.VM
         #endregion
 
         #region Variable Operations
+
+        void ExecuteAssignLocalSlot(int slot)
+        {
+            var assignVal = _valStack.Pop();
+
+            _callStack.CurrentScope.AssignSlotValue(slot, ref assignVal);
+        }
+
+        void ExecutePushLocalSlotValue(int slot)
+        {
+            var scope = _callStack.CurrentScope;
+
+            if (scope.IsSlotAssigned(slot))
+            {
+                _valStack.Push(scope.GetSlotValue(slot));
+                return;
+            }
+
+            // Read before it was assigned, so an enclosing or module variable of that name is used.
+            var varName = _callStack.CurrentBytecodeChunk.LocalSlots.GetName(slot);
+
+            if (!_callStack.TryGetVariableValue(varName, out var varValue))
+            {
+                throw new UndefinedNameException(varName, _callStack.CurrentLineNum);
+            }
+
+            _valStack.Push(varValue);
+        }
 
         void ExecuteAssignVariable(int operand)
         {

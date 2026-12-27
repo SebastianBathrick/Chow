@@ -16,6 +16,13 @@ namespace Chow.Syntax
         /// <summary>The scope where the function was defined in the source code.</summary>
         public ScopeType Resolution { get; set; }
 
+        /// <summary>
+        /// The names that are local to this function, each once: its parameters in order, then
+        /// everything else its body binds. Stamped during semantic analysis, and
+        /// <see langword="null"/> until then.
+        /// </summary>
+        public List<string> LocalNames { get; set; }
+
         public FunctionNode(string name, List<Node> paramList, Node block, int line) : base(line)
         {
             Name = name;

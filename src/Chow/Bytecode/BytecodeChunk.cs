@@ -32,15 +32,28 @@ namespace Chow.Bytecode
         /// </summary>
         public Instruction[] Instructions { get; }
 
+        /// <summary>
+        /// The slots of the function's local variables, or <see langword="null"/> when they are kept
+        /// by name: in a module's chunk, and in that of a function with more than
+        /// <see cref="LocalSlotTable.MaxSlots"/> locals.
+        /// </summary>
+        public LocalSlotTable LocalSlots { get; }
+
         #endregion
 
         /// <summary>Takes ownership of the arrays: the caller must not keep or change them.</summary>
-        public BytecodeChunk(Instruction[] instrs, int[] instrLines, SourceValue[] constPool, string[] varNames)
+        public BytecodeChunk(
+            Instruction[] instrs,
+            int[] instrLines,
+            SourceValue[] constPool,
+            string[] varNames,
+            LocalSlotTable localSlots)
         {
             Instructions = instrs;
             _instrLines = instrLines;
             _constPool = constPool;
             _varNames = varNames;
+            LocalSlots = localSlots;
         }
 
         #region Instruction Methods

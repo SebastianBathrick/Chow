@@ -4119,6 +4119,159 @@ public class LanguageFeatureTests
             100
         ),
 
+        //--- Local Variables ---
+
+        // Names inside an f-string: a parameter, a local and a variable of the enclosing function.
+        new(
+            """
+            def outer(a):
+                b = 'B'
+                def inner(c):
+                    d = 'D'
+                    return f'{a}{b}{c}{d}'
+                return inner('C')
+            outer('A')
+            """,
+            new("ABCD")
+        ),
+
+        // A local bound to None is bound, so it hides the global.
+        new(
+            """
+            x = 1
+            def f():
+                x = None
+                return str(x)
+            f()
+            """,
+            new("None")
+        ),
+
+        new(
+            """
+            def f(values):
+                len = 7
+                return len + values[0]
+            f([1, 2, 3]) + len([1, 2])
+            """,
+            new(10)
+        ),
+
+        new(
+            """
+            def f(n):
+                n = n + 1
+                n = n * 2
+                return n
+            f(4)
+            """,
+            new(10)
+        ),
+
+        new(
+            """
+            i = 100
+            def f():
+                for i in range(4):
+                    pass
+                return i
+            f() + i
+            """,
+            new(103)
+        ),
+
+        // Two closures made by one call share its variable; another call has its own.
+        new(
+            """
+            def make():
+                count = 0
+                def add(n):
+                    nonlocal count
+                    count = count + n
+                def read():
+                    return count
+                return [add, read]
+            a = make()
+            b = make()
+            a[0](5)
+            a[0](6)
+            b[0](1)
+            str([a[1](), b[1]()])
+            """,
+            new("[11, 1]")
+        ),
+
+        // The variable is bound after the function that reads it was defined.
+        new(
+            """
+            def outer():
+                def inner():
+                    return later
+                later = 8
+                return inner()
+            outer()
+            """,
+            new(8)
+        ),
+
+        new(
+            """
+            def outer():
+                x = 1
+                def middle():
+                    def inner():
+                        nonlocal x
+                        x = x + 10
+                        return x
+                    return inner() + inner()
+                return middle() + x
+            outer()
+            """,
+            new(53)
+        ),
+
+        // Each call has its own locals, so what a recursive call assigns doesn't reach its caller.
+        new(
+            """
+            def walk(n):
+                own = n * 10
+                if n > 0:
+                    walk(n - 1)
+                return own
+            walk(3)
+            """,
+            new(30)
+        ),
+
+        new(
+            """
+            total = 0
+            def add(n):
+                global total
+                total = total + n
+                local = total
+                return local
+            add(2)
+            add(3)
+            total
+            """,
+            new(5)
+        ),
+
+        new(
+            """
+            def make(name):
+                greeting = 'hi'
+                class Greeter:
+                    def greet(self, mark):
+                        text = f'{greeting} {name}{mark}'
+                        return text
+                return Greeter()
+            make('Ann').greet('!')
+            """,
+            new("hi Ann!")
+        ),
+
         // NOTE: Deferred niche function syntax not yet confirmed in Chow:
         // lambda, decorators, variadic/keyword-only parameters, and advanced nonlocal edge patterns.
     ];

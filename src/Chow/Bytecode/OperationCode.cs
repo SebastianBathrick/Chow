@@ -59,6 +59,8 @@ namespace Chow.Bytecode
         PushNewIteratorWithValue,
         JumpOrForIteratorNext,
         Pop,
-        CoerceToStr
+        CoerceToStr,
+        AssignLocalSlot,
+        PushLocalSlotValue
     }
 }

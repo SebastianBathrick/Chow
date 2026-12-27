@@ -175,11 +175,11 @@ namespace Chow.Interpreter.VM
 
         /// <summary>
         /// Resolves <paramref name="name"/> by walking Local → Enclosing(s) → Module with a single
-        /// dictionary probe per scope. Returns false if the name is unbound along the entire chain.
+        /// lookup per scope. Returns false if the name is unbound along the entire chain.
         /// </summary>
         public bool TryGetVariableValue(string name, out SourceValue value)
         {
-            for (var s = CurrFrame.Scope; s != null; s = s.Parent)
+            for (var s = CurrFrame.NameLookupScope; s != null; s = s.Parent)
             {
                 if (s.TryGetVariableValue(name, out value))
                 {
@@ -279,7 +279,7 @@ namespace Chow.Interpreter.VM
         public void EnterFunctionCall(ISourceObject func)
         {
             var sourceFunc = (SourceFunction)func;
-            var frameScope = new Scope(sourceFunc.Enclosing);
+            var frameScope = new Scope(sourceFunc.Enclosing, sourceFunc.BytecodeChunk.LocalSlots);
             var newFrame = new StackFrame(sourceFunc.BytecodeChunk, frameScope);
             _callFrames.Push(newFrame);
             CurrFrame = newFrame;

@@ -134,6 +134,110 @@ public class ChowProgramTests
 
     #endregion
 
+    #region Function Locals
+
+    // Up to 64 locals are kept in slots and more are kept by name. Both have to read and assign
+    // correctly, from the function itself and from a closure.
+    [TestCase(64)]
+    [TestCase(65)]
+    public void Run_FunctionWithManyLocals_ReadsEveryLocal(int localCount)
+    {
+        // The parameter, the counter and the closure are locals as well.
+        var numbered = localCount - 3;
+        var last = numbered - 1;
+        var assignments = string.Concat(Enumerable.Range(0, numbered).Select(i => $"    v{i} = p + {i}\n"));
+        var sum = string.Join(" + ", Enumerable.Range(0, numbered).Select(i => $"v{i}"));
+
+        var source =
+            "def f(p):\n"
+            + assignments
+            + "    count = 0\n"
+            + "    def bump():\n"
+            + "        nonlocal count\n"
+            + $"        count = count + v{last}\n"
+            + "    bump()\n"
+            + "    bump()\n"
+            + $"    return {sum} + count * 1000000\n"
+            + "f(100)";
+
+        ChowObject result = ChowEngine.Run(source);
+
+        var expectedSum = Enumerable.Range(0, numbered).Sum(i => 100L + i);
+        var expectedCount = 2L * (100L + last);
+        Assert.That(result == expectedSum + expectedCount * 1000000L, Is.True);
+    }
+
+    // The slot table is shared by every run of the program. The values must not be.
+    [Test]
+    public void Run_SameProgramOnManyThreads_KeepsLocalsApart()
+    {
+        const int threadCount = 8;
+        const int runsPerThread = 50;
+
+        var program = ChowEngine.Compile(
+            """
+            def total(n):
+                own = n
+                rest = 0
+                if n > 0:
+                    rest = total(n - 1)
+                return own + rest
+            total(start)
+            """);
+
+        Parallel.For(0, threadCount, thread =>
+        {
+            for (var run = 0; run < runsPerThread; run++)
+            {
+                var start = (long)(thread * 10 + run);
+                var scope = new ChowScope();
+                scope["start"] = start;
+
+                ChowObject result = ChowEngine.Run(program, scope);
+
+                Assert.That(result == start * (start + 1L) / 2L, Is.True);
+            }
+        });
+    }
+
+    // Pins a known bug listed in docs/CPYTHON_DIFFERENCES.md: CPython raises UnboundLocalError.
+    [Test]
+    public void Run_LocalReadBeforeAssignment_ReadsTheGlobal()
+    {
+        ChowObject result = ChowEngine.Run(
+            """
+            x = 1
+            def f(assign):
+                if assign:
+                    x = 2
+                return x
+            f(False) * 10 + f(True)
+            """);
+
+        Assert.That(result == 12L, Is.True);
+    }
+
+    // CPython raises UnboundLocalError here, which is a NameError.
+    [Test]
+    public void Run_LocalReadBeforeAssignmentWithNoGlobal_ThrowsNameErrorOnItsLine()
+    {
+        const string source =
+            """
+            def f():
+                y = 1
+                return x
+                x = 2
+            f()
+            """;
+
+        var exception = Assert.Throws<UndefinedNameException>(() => ChowEngine.Run(source));
+
+        Assert.That(exception!.LineNumber, Is.EqualTo(3));
+        Assert.That(exception.Message, Does.Contain("'x'"));
+    }
+
+    #endregion
+
     #region Compile Errors
 
     [TestCase("x = \"abc", typeof(ScannerException))]

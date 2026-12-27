@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Chow.Bytecode;
 
 namespace Chow.SourceData
 {
@@ -8,10 +11,25 @@ namespace Chow.SourceData
     /// scope (no parent) and per-function-call scope (parent = the closure's captured enclosing scope).
     /// Block bodies
     /// share their enclosing scope — Chow matches Python's function-level scoping.
+    /// <para>
+    /// The scope of a function call keeps its variables in slots numbered by the function's
+    /// <see cref="LocalSlotTable"/>, which the VM reads and assigns by number. Any other scope keeps
+    /// them in a dictionary. The members that take a name work on both, which is how a closure reaches
+    /// the variables of the call that made it.
+    /// </para>
     /// </summary>
     sealed class Scope
     {
+        // Null when the variables are kept in slots.
         readonly Dictionary<string, SourceValue> _varMap;
+
+        // Both null when the variables are kept in _varMap.
+        readonly LocalSlotTable _slotTable;
+        readonly SourceValue[] _slots;
+
+        // Bit n is set once slot n has been assigned. An unassigned slot holds the default value, which
+        // can't be told apart from None.
+        ulong _assignedSlots;
 
         // Null until this scope's first run. The settings are kept in an object of their own
         // because a scope is made for every function call and only the one a run executes
@@ -47,8 +65,14 @@ namespace Chow.SourceData
         }
 
         /// <summary>The number of variables bound in this scope. Does not consult <see cref="Parent"/>.</summary>
-        public int Count => _varMap.Count;
-        
+        public int Count => HasSlots ? CountAssignedSlots() : _varMap.Count;
+
+        /// <summary>
+        /// Whether this scope keeps its variables in slots. A name with no slot is then never bound in
+        /// it.
+        /// </summary>
+        public bool HasSlots => _slots != null;
+
         /// <summary>
         /// The enclosing scope used for LEGB chain walking, or <c>null</c> at the top of the chain.
         /// If there is no parent then the property will be <see langword="null"/>.
@@ -64,22 +88,114 @@ namespace Chow.SourceData
             _varMap = new Dictionary<string, SourceValue>();
         }
 
+        /// <summary>Creates the scope of one function call.</summary>
+        /// <param name="parent">The closure's captured enclosing scope.</param>
+        /// <param name="slotTable">
+        /// The slots of the function's locals, or <see langword="null"/> to keep them by name.
+        /// </param>
+        public Scope(Scope parent, LocalSlotTable slotTable)
+        {
+            Parent = parent;
+
+            if (slotTable == null)
+            {
+                _varMap = new Dictionary<string, SourceValue>();
+                return;
+            }
+
+            _slotTable = slotTable;
+            _slots = slotTable.Count == 0 ? Array.Empty<SourceValue>() : new SourceValue[slotTable.Count];
+        }
+
+        #region Slot Methods
+
+        /// <summary>
+        /// Whether the local in <paramref name="slot"/> has been assigned. Only for a scope that
+        /// <see cref="HasSlots"/>.
+        /// </summary>
+        public bool IsSlotAssigned(int slot)
+        {
+            return (_assignedSlots & (1UL << slot)) != 0UL;
+        }
+
+        /// <summary>
+        /// The value of the local in <paramref name="slot"/>, which must have been assigned: ask
+        /// <see cref="IsSlotAssigned"/> first.
+        /// </summary>
+        public ref readonly SourceValue GetSlotValue(int slot)
+        {
+            return ref _slots[slot];
+        }
+
+        /// <summary>Binds the local in <paramref name="slot"/> to <paramref name="value"/>.</summary>
+        public void AssignSlotValue(int slot, ref SourceValue value)
+        {
+            _slots[slot] = value;
+            _assignedSlots |= 1UL << slot;
+        }
+
+        int CountAssignedSlots()
+        {
+            var count = 0;
+
+            // Clears the lowest set bit each time round.
+            for (var bits = _assignedSlots; bits != 0UL; bits &= bits - 1UL)
+            {
+                count++;
+            }
+
+            return count;
+        }
+
+        bool TryGetAssignedSlot(string name, out int slot)
+        {
+            return _slotTable.TryGetSlot(name, out slot) && IsSlotAssigned(slot);
+        }
+
+        #endregion
+
+        #region Name Methods
+
+        // AssignVariableValue and TryGetVariableValue run for every variable that module code assigns
+        // or reads, so each is kept small enough to inline and does its work on slots in a method of
+        // its own. Written as one method each, they made module-level loops up to 12% slower on
+        // WebAssembly.
+
         /// <summary>
         /// True if <paramref name="name"/> is bound in this scope. Does not consult
         /// <see cref="Parent"/>.
         /// </summary>
         public bool ContainsVariable(string name)
         {
-            return _varMap.ContainsKey(name);
+            return HasSlots ? TryGetAssignedSlot(name, out _) : _varMap.ContainsKey(name);
         }
 
         /// <summary>
         /// Binds <paramref name="name"/> to <paramref name="value"/> in this scope. Creates the
         /// binding if it does not exist; otherwise overwrites it in place.
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void AssignVariableValue(string name, ref SourceValue value)
         {
-            _varMap[name] = value;
+            if (_varMap != null)
+            {
+                _varMap[name] = value;
+                return;
+            }
+
+            AssignSlotByName(name, ref value);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void AssignSlotByName(string name, ref SourceValue value)
+        {
+            // Every name a function binds has a slot, so this is an interpreter bug and not a script's.
+            if (!_slotTable.TryGetSlot(name, out var slot))
+            {
+                throw new InvalidOperationException($"'{name}' has no slot in this scope.");
+            }
+
+            AssignSlotValue(slot, ref value);
         }
 
         /// <summary>
@@ -87,17 +203,39 @@ namespace Chow.SourceData
         /// </summary>
         public SourceValue GetVariableValue(string name)
         {
-            return _varMap[name];
+            if (!HasSlots)
+            {
+                return _varMap[name];
+            }
+
+            return TryGetAssignedSlot(name, out var slot) ? _slots[slot] : throw new KeyNotFoundException();
         }
 
         /// <summary>
-        /// Looks up <paramref name="name"/> in this scope with a single dictionary probe.
-        /// Does not consult <see cref="Parent"/>.
+        /// Looks up <paramref name="name"/> in this scope. Does not consult <see cref="Parent"/>.
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetVariableValue(string name, out SourceValue value)
         {
-            return _varMap.TryGetValue(name, out value);
+            return _varMap != null
+                ? _varMap.TryGetValue(name, out value)
+                : TryGetSlotValueByName(name, out value);
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        bool TryGetSlotValueByName(string name, out SourceValue value)
+        {
+            if (TryGetAssignedSlot(name, out var slot))
+            {
+                value = _slots[slot];
+                return true;
+            }
+
+            value = default(SourceValue);
+            return false;
+        }
+
+        #endregion
 
         sealed class RunSettingsHolder
         {

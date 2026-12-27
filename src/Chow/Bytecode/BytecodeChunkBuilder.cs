@@ -18,8 +18,18 @@ namespace Chow.Bytecode
 
         readonly List<string> _varNames = new List<string>();
         readonly List<int> _instrLines = new List<int>();
+        readonly LocalSlotTable _localSlots;
 
         #endregion
+
+        /// <param name="localSlots">
+        /// The slots of the function being compiled, or <see langword="null"/> when its variables are
+        /// kept by name.
+        /// </param>
+        public BytecodeChunkBuilder(LocalSlotTable localSlots = null)
+        {
+            _localSlots = localSlots;
+        }
 
         #region Properties
 
@@ -115,7 +125,8 @@ namespace Chow.Bytecode
                 _instrList.ToArray(),
                 _instrLines.ToArray(),
                 _constPool.ToArray(),
-                _varNames.ToArray());
+                _varNames.ToArray(),
+                _localSlots);
         }
 
         #endregion

@@ -60,6 +60,15 @@ public class BytecodeChunkBuilderTests
     }
 
     [Test]
+    public void Build_LocalSlots_ChunkHoldsTheTable()
+    {
+        var table = new LocalSlotTable(["x"]);
+
+        Assert.That(new BytecodeChunkBuilder(table).Build().LocalSlots, Is.SameAs(table));
+        Assert.That(new BytecodeChunkBuilder().Build().LocalSlots, Is.Null);
+    }
+
+    [Test]
     public void Empty_HasNoInstructions()
     {
         Assert.That(BytecodeChunk.Empty.Instructions, Is.Empty);

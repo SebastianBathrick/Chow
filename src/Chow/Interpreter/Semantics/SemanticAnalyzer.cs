@@ -16,6 +16,7 @@ namespace Chow.Interpreter.Semantics
     /// <see cref="SemanticException"/> on any violation. Each function scope is processed in two phases:
     /// a pre-scan that collects bindings, uses, and declarations; followed by an annotation pass
     /// that stamps <see cref="ScopeType"/> values and recursively analyzes nested function bodies.
+    /// Each <see cref="FunctionNode"/> is also given the list of names local to it.
     /// </para>
     /// </summary>
     sealed class SemanticAnalyzer
@@ -74,9 +75,39 @@ namespace Chow.Interpreter.Semantics
 
             PreScan(funcNode.Block);
             ValidateScope();
+            funcNode.LocalNames = CollectLocalNames(funcNode, frame);
             Annotate(funcNode.Block);
 
             _scopes.Pop();
+        }
+
+        // A name is local to the function that binds it, unless that function declares it global or
+        // nonlocal.
+        static List<string> CollectLocalNames(FunctionNode funcNode, ScopeFrame frame)
+        {
+            var localNames = new List<string>(frame.Parameters.Count + frame.Bindings.Count);
+            var seen = new HashSet<string>();
+
+            // Taken from the node because the frame's set of parameters has no order.
+            foreach (var param in funcNode.Params)
+            {
+                if (param is NameNode nameNode && seen.Add(nameNode.Name))
+                {
+                    localNames.Add(nameNode.Name);
+                }
+            }
+
+            foreach (var name in frame.Bindings.Keys)
+            {
+                if (!frame.GlobalDeclarations.ContainsKey(name)
+                    && !frame.NonlocalDeclarations.ContainsKey(name)
+                    && seen.Add(name))
+                {
+                    localNames.Add(name);
+                }
+            }
+
+            return localNames;
         }
 
         #endregion
