@@ -491,6 +491,57 @@ public class PythonFloatTests
         Assert.That(Bits(result), Is.EqualTo(expectedBits), $"round({Double(bits):R}, {digits}) gave {result:R}");
     }
 
+    // Python: round(x)
+    [TestCase(4503599627370497.0, 4503599627370497.0)]
+    [TestCase(-4503599627370497.0, -4503599627370497.0)]
+    [TestCase(8542406671359435.0, 8542406671359435.0)]
+    [TestCase(9007199254740991.0, 9007199254740991.0)]
+    [TestCase(-9007199254740991.0, -9007199254740991.0)]
+    [TestCase(9007199254740992.0, 9007199254740992.0)]
+    [TestCase(4503599627370495.5, 4503599627370496.0)]
+    [TestCase(4503599627370494.5, 4503599627370494.0)]
+    [TestCase(-4503599627370495.5, -4503599627370496.0)]
+    [TestCase(2251799813685247.75, 2251799813685248.0)]
+    [TestCase(0.49999999999999994, 0.0)]
+    [TestCase(-0.49999999999999994, 0.0)]
+    [TestCase(0.5, 0.0)]
+    [TestCase(1.5, 2.0)]
+    [TestCase(2.5, 2.0)]
+    [TestCase(-0.5, 0.0)]
+    [TestCase(-1.5, -2.0)]
+    [TestCase(-2.5, -2.0)]
+    [TestCase(0.0, 0.0)]
+    [TestCase(5e-324, 0.0)]
+    [TestCase(1e300, 1e300)]
+    [TestCase(double.PositiveInfinity, double.PositiveInfinity)]
+    [TestCase(double.NegativeInfinity, double.NegativeInfinity)]
+    [TestCase(double.NaN, double.NaN)]
+    public void RoundToWhole_Double_MatchesCPython(double value, double expected)
+    {
+        Assert.That(PythonFloat.RoundToWhole(value), Is.EqualTo(expected), $"round({value:R})");
+    }
+
+    // .NET 10 rounds to the nearest whole number correctly, where Unity's IL2CPP doesn't.
+    [TestCase(1)]
+    [TestCase(2)]
+    public void RoundToWhole_RandomDoubles_AgreesWithMathRound(int seed)
+    {
+        var random = new Random(seed);
+
+        for (var i = 0; i < 100_000; i++)
+        {
+            // From well below a half to well past 2**53, half of them exactly between two ints.
+            var value = Math.ScaleB(random.NextDouble() - 0.5, random.Next(0, 60));
+
+            if (i % 2 == 0)
+            {
+                value = Math.Floor(value) + 0.5;
+            }
+
+            Assert.That(PythonFloat.RoundToWhole(value), Is.EqualTo(Math.Round(value)), $"round({value:R})");
+        }
+    }
+
     // Python: round(x, digits) -> OverflowError: rounded value too large to represent
     [TestCase(0x7FEFFFFFFFFFFFFFUL, -307)]
     [TestCase(0xFFEFFFFFFFFFFFFFUL, -307)]

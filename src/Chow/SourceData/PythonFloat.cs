@@ -977,6 +977,38 @@ namespace Chow.SourceData
         #region Rounding
 
         /// <summary>
+        /// (CPython: <c>float___round___impl</c>) What <c>round(value)</c> rounds to: the nearest
+        /// whole number, and the even one of two that are as near. An infinity or NaN stays as
+        /// it is.
+        /// </summary>
+        /// <remarks>
+        /// Not <see cref="Math.Round(double)"/>. Unity's IL2CPP compiles that to
+        /// <c>floor(x + 0.5)</c>, and the sum isn't exact: <c>4503599627370497.0</c> came out one
+        /// higher, and <c>0.49999999999999994</c> as 1.
+        /// </remarks>
+        public static double RoundToWhole(double value)
+        {
+            var magnitude = Math.Abs(value);
+
+            // Whole already, or an infinity or NaN.
+            if (!(magnitude < WholeDoubleFloor))
+            {
+                return value;
+            }
+
+            // Both are exact: the part after the point is what the subtraction leaves.
+            var whole = Math.Floor(magnitude);
+            var fraction = magnitude - whole;
+
+            if (fraction > Half || (fraction == Half && ((long)whole & 1L) != 0L))
+            {
+                whole += 1.0;
+            }
+
+            return value < 0.0 ? -whole : whole;
+        }
+
+        /// <summary>
         /// (CPython: <c>float___round___impl</c>) <c>round(value, digits)</c>: the float nearest
         /// to <paramref name="value"/> rounded to that many decimal places, where the rounding
         /// is of the float's exact value and a tie goes to the even digit. A negative count

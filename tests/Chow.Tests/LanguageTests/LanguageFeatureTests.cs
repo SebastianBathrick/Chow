@@ -2138,6 +2138,17 @@ public class LanguageFeatureTests
             new(9223372036854775807)
         ),
 
+        // Whole floats between 2.0 ** 52 and 2.0 ** 53, which have no room for a half
+        new(
+            "round(4503599627370497.0)",
+            new(4503599627370497)
+        ),
+
+        new(
+            "round(-9007199254740991.0)",
+            new(-9007199254740991)
+        ),
+
         new(
             "round(1.5, 2 ** 64)",
             new(1.5)

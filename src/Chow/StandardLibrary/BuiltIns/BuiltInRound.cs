@@ -1,4 +1,3 @@
-using System;
 using System.Runtime.CompilerServices;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -45,7 +44,7 @@ namespace Chow.StandardLibrary.BuiltIns
             {
                 // The nearest int, of whatever size the float is. An infinity or NaN has none,
                 // and is the error int() gives for it.
-                return PythonInt.FromDouble(Math.Round(number, MidpointRounding.ToEven));
+                return PythonInt.FromDouble(PythonFloat.RoundToWhole(number));
             }
 
             if (!IsInteger(args[1].DataType))
