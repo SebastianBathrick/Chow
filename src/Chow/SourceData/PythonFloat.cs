@@ -105,8 +105,10 @@ namespace Chow.SourceData
         const int MaxDecimalExponent = 308;
         const int MinDecimalExponent = -324;
 
-        // Enough to settle that an exponent is out of range, and small enough to add to.
-        const long ExponentCap = 1000000L;
+        // Where a written exponent stops growing: small enough to add to, and past what the
+        // digits of any string could make up for. "0." and ten million zeros before "1e10000001"
+        // is still 1.0.
+        const long ExponentCap = 1000000000000L;
 
         // (CPython: NDIGITS_MAX and NDIGITS_MIN in float___round___impl) Rounding to more
         // places than this changes no float, and rounding more than this many away leaves zero.
@@ -361,28 +363,25 @@ namespace Chow.SourceData
         // bits for every factor FindShortestDigits asks about.
         static ulong Scale(ulong factor, int binaryExponent, int scale, out bool isWhole, out int fractionSide)
         {
-            // From about 0.001 up to 2**55 the scaling is a multiplication by a power of ten
-            // that a ulong holds and a shift to the right by 64 bits or fewer, so the product
+            // From about 0.002 up to 2**54 the scaling is a multiplication by a power of ten
+            // that a ulong holds and a shift to the right by 63 bits or fewer, so the product
             // fits in 128 bits and nothing has to be allocated. That is nearly every float a
             // script prints.
-            return scale >= 0 && scale <= MaxUlongDigits && binaryExponent < 0 && binaryExponent >= -UlongBits
+            return scale >= 0 && scale <= MaxUlongDigits && binaryExponent < 0 && binaryExponent > -UlongBits
                 ? ScaleIn128Bits(factor, UlongPowersOfTen[scale], -binaryExponent, out isWhole, out fractionSide)
                 : ScaleExactly(factor, binaryExponent, scale, out isWhole, out fractionSide);
         }
 
-        // factor * power / 2**shift, for a shift of 1 to 64 and a quotient that fits in 64 bits.
+        // factor * power / 2**shift, for a shift of 1 to 63 and a quotient that fits in 64 bits.
         static ulong ScaleIn128Bits(ulong factor, ulong power, int shift, out bool isWhole, out int fractionSide)
         {
             var productLow = Multiply(factor, power, out var productHigh);
 
-            // A shift by 64 is a shift by 0 in C#, so that one is spelled out.
-            var isWholeWordShift = shift == UlongBits;
-            var quotient = isWholeWordShift ? productHigh : (productHigh << (UlongBits - shift)) | (productLow >> shift);
-            var remainder = isWholeWordShift ? productLow : productLow & ((1UL << shift) - 1UL);
+            var remainder = productLow & ((1UL << shift) - 1UL);
 
             isWhole = remainder == 0UL;
             fractionSide = remainder.CompareTo(1UL << (shift - 1));
-            return quotient;
+            return (productHigh << (UlongBits - shift)) | (productLow >> shift);
         }
 
         // The 128-bit product of two ulongs: its low half, and its high half. From 32-bit

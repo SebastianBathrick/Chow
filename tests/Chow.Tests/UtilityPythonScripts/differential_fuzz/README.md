@@ -15,7 +15,7 @@ python tests/Chow.Tests/UtilityPythonScripts/differential_fuzz/fuzz.py
 ```
 
 This builds `src/Chow` in Release into a temporary folder, runs every gated suite with 2,000
-programs each (about a minute), prints a line per suite, and exits with 1 if any program's results
+programs each (about a minute and a half), prints a line per suite, and exits with 1 if any program's results
 differ. It isn't part of CI.
 
 Requirements:

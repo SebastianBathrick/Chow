@@ -1,8 +1,17 @@
-﻿# Chow
-A Python sublanguage interpreter written entirely in C# for embedding in .NET projects. It provides a sandboxed scripting environment featuring OOP, LEGB-enforced scope, closures, and more. Chow targets .NET Standard 2.0 and has no external dependencies.
+﻿![Chow: a Python sublanguage for .NET](https://raw.githubusercontent.com/SebastianBathrick/Chow/master/branding/chow-banner.png)
+
+[![NuGet](https://img.shields.io/nuget/v/Chow)](https://www.nuget.org/packages/Chow)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/SebastianBathrick/Chow/blob/master/LICENSE.md)
+[![.NET Standard 2.0](https://img.shields.io/badge/.NET%20Standard-2.0-512BD4)](https://learn.microsoft.com/en-us/dotnet/standard/net-standard)
+
+# Chow
+
+**Lightweight Python-style scripting for .NET. One small DLL, no dependencies, works with Native AOT.**
+
+A Python sublanguage interpreter written entirely in C# for embedding in .NET projects. It provides a scripting environment featuring OOP, LEGB-enforced scope, closures, and more. Chow targets .NET Standard 2.0 and has no external dependencies.
 
 ## Use Cases
-- Run safe, sandboxed Python code in your .NET application.
+- Run Python-style scripts in your .NET application that can only reach the .NET objects and functions you share with them.
 - Mix native .NET objects and functions with Chow code.
 - Support scripting in .NET applications, allowing users to customize their applications using Chow (e.g., Unity/Godot games).
 - Write frontend Python code for your Blazor applications.
@@ -17,7 +26,7 @@ The following is a list of features already implemented in Chow.
 - Compile once, run many times (precompiled `ChowProgram`s).
 - AOT compatibility.
 - Interoperable .NET and Chow objects and variables.
-- Sandboxed, managed Chow scopes (e.g., variables, functions, etc.).
+- Separate, managed Chow scopes (e.g., variables, functions, etc.).
 - .NET delegate calls in Chow.
 
 ### Data Types
@@ -264,8 +273,16 @@ catch (RuntimeException ex)
 
 Both derive from `ChowException`, so catching it handles any Chow error. Each error also exposes its `ErrorName` (e.g. `ZeroDivisionError`) and `LineNumber`.
 
+## Testing
+
+Chow is fuzz tested against real Python. Each run generates 14,000 random programs using dicts, sets, ints and floats, runs them through both Chow and CPython 3.11, and requires the same results. More than 2,700 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
+
 ## Benchmarks
 
-Benchmarks live in [`benchmarks/`](benchmarks/README.md), with their own solution, `benchmarks/Chow.Benchmarks.slnx`. They are not part of `Chow.slnx` or of the NuGet package. They measure Chow on its own, and next to IronPython, MoonSharp and Jint.
+Benchmarks live in [`benchmarks/`](https://github.com/SebastianBathrick/Chow/blob/master/benchmarks/README.md), with their own solution, `benchmarks/Chow.Benchmarks.slnx`. They are not part of `Chow.slnx` or of the NuGet package. They measure Chow on its own, and next to IronPython, MoonSharp and Jint.
 
 Those three libraries and BenchmarkDotNet are referenced by the benchmark projects only. The Chow package itself still has no dependencies.
+
+### Performance
+
+Chow starts faster than all of them (IronPython, MoonSharp and Jint), and about 20 times faster than IronPython when compiling and running the same 65-line Python script. It keeps pace with or beats MoonSharp in longer-running scripts. For long, compute-heavy work, IronPython and often Jint are faster. See the [full results](https://github.com/SebastianBathrick/Chow/blob/master/benchmarks/RESULTS.md) and the [method](https://github.com/SebastianBathrick/Chow/blob/master/benchmarks/README.md#method).

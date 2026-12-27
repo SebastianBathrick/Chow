@@ -7,7 +7,8 @@ This folder has its own solution, `Chow.Benchmarks.slnx`. Nothing here is part o
 or the NuGet package, and `src/Chow` still has no dependencies: the packages listed under
 [Dependencies](#dependencies) are referenced by these projects only.
 
-**Results are not published.** Runs write to `benchmarks/results/`, which git ignores.
+[`RESULTS.md`](RESULTS.md) has the figures from one run. Raw output from a run goes to
+`benchmarks/results/`, which git ignores.
 
 ## Projects
 

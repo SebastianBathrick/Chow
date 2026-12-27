@@ -7,16 +7,34 @@
         <RepositoryType>git</RepositoryType>
         <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
         <Copyright>Copyright © 2026 Sebastian Bathrick</Copyright>
-        <Version>0.2.0-preview</Version>
+        <Version>0.2.0</Version>
         <AssemblyName>Chow</AssemblyName>
         <GenerateDocumentationFile>True</GenerateDocumentationFile>
         <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>
-        <Description>A Python sublanguage interpreter written entirely in C# for embedding in .NET projects. It provides a sandboxed scripting environment featuring OOP, LEGB-enforced scope, closures, and more. Chow targets .NET Standard 2.0 and has no external dependencies.
-</Description>
+        <Description>Lightweight Python-style scripting for .NET. One small DLL, no dependencies, works with Native AOT. Run scripts from C#, share objects and functions with them, and compile once to run many times.</Description>
+        <PackageProjectUrl>https://github.com/SebastianBathrick/Chow</PackageProjectUrl>
         <RepositoryUrl>https://github.com/SebastianBathrick/Chow</RepositoryUrl>
-        <PackageTags>python embedded scripting interop oop</PackageTags>
+        <PackageTags>python scripting interpreter embedded lightweight aot blazor dotnet</PackageTags>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageReadmeFile>README.md</PackageReadmeFile>
+        <PackageIcon>chow-icon.png</PackageIcon>
+        <PackageReleaseNotes>Changes since 0.1.4-preview.
+
+New in the language:
+- Classes with constructors, methods and class-level variables.
+- Sets and frozensets, dict views, and iterators (iter, next, reversed).
+- Ints of any size.
+- Bitwise operators, and else on for loops.
+
+New in the API:
+- ChowProgram: compile a script once and run it many times.
+- ChowRunSettings: choose the console, the recursion limit and whether built-ins are available.
+- ChowConsole: decide where print, input and clear go.
+- ChowObject converts to and from BigInteger.
+
+Breaking changes:
+- ChowObject.Call is now ChowObject.CallMethod.
+- ChowEngine.Run takes a ChowRunSettings in place of the useBuiltIns argument. Use new ChowRunSettings().WithExcludeBuiltIns() to run without built-ins.</PackageReleaseNotes>
     </PropertyGroup>
 
     <ItemGroup>
@@ -27,6 +45,7 @@
 
     <ItemGroup>
         <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+        <None Include="..\..\branding\chow-icon.png" Pack="true" PackagePath="\" />
     </ItemGroup>
 
 </Project>

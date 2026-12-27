@@ -15,8 +15,9 @@ namespace Chow.Tests.UnitTests;
 /// </para>
 /// <para>
 /// The random tests check what can be worked out without CPython, over seeded random doubles: that
-/// a float's text reads back as the same float and that no shorter text does, that a number
-/// exactly halfway between two doubles goes to the even one, and that reading and rounding agree
+/// a float's text reads back as the same float, that no shorter text does and that none of its
+/// length is nearer, that a number exactly halfway between two doubles goes to the even one, and
+/// that reading and rounding agree
 /// with the runtime. They lean on this project running on .NET 10, where <c>double.Parse</c> and
 /// the <c>F</c> and <c>E</c> formats work from the exact value. That is not so on .NET Framework or
 /// Mono, which is why <see cref="PythonFloat"/> exists.
@@ -28,14 +29,23 @@ public class PythonFloatTests
     const int TextsPerSeed = 20000;
     const int HalfwayPointsPerSeed = 2000;
 
-    // Enough digits of a double's exact value to cut any shorter text from.
-    const string ExactDigitsFormat = "E30";
+    const int FormatsAcrossThreads = 200000;
+
+    // Every digit of a double's exact value: the longest has 767.
+    const string ExactDigitsFormat = "E770";
 
     #region Text
 
     // Python: repr(x), which is also str(x)
     static readonly object[][] ReprCases =
     [
+        // Two texts of 16 or 17 digits read back, and the value is past halfway between them only
+        // by what lies beyond the 17th or 18th digit
+        [0x3D950072D3D87CFEUL, "4.7752455723044185e-12"],
+        [0x3E2CEA8796975E0EUL, "3.3662807443718337e-09"],
+        [0x3D798F3D5A478E30UL, "1.4528910649693863e-12"],
+        [0x3FEE69B44F8F1745UL, "0.9504033616910667"],
+
         [0x0000000000000000UL, "0.0"], // 0.0
         [0x8000000000000000UL, "-0.0"], // -0.0
         [0x3FF0000000000000UL, "1.0"], // 1.0
@@ -123,23 +133,55 @@ public class PythonFloatTests
             Assert.That(Bits(PythonFloat.Parse(text)), Is.EqualTo(Bits(value)), $"{text} read by PythonFloat");
             Assert.That(Bits(RuntimeParse(text)), Is.EqualTo(Bits(value)), $"{text} read by the runtime");
 
-            var digitCount = CountSignificantDigits(text);
+            var digits = SignificantDigits(text);
 
-            if (digitCount == 1)
+            // The two numbers with as many digits as the text that the value lies between. The
+            // text is the nearer one, or the even one when the value is halfway, unless only the
+            // other reads back.
+            var (below, exponent, side) = CutToDigits(value, digits.Length);
+            var isAboveNearer = side > 0 || side == 0 && !below.IsEven;
+            var nearer = isAboveNearer ? below + 1 : below;
+            var farther = isAboveNearer ? below : below + 1;
+            var expected = ReadsBackAs(value, nearer, exponent) ? nearer : farther;
+
+            Assert.That(digits, Is.EqualTo(expected.ToString().TrimEnd('0')), $"{text} is not the nearest");
+
+            if (digits.Length == 1)
             {
                 continue;
             }
 
-            // The two numbers with one digit fewer that the value lies between. If neither reads
-            // back as the value, nothing that short does.
-            foreach (var shorter in NeighboursWithDigits(value, digitCount - 1))
-            {
-                Assert.That(
-                    Bits(RuntimeParse(shorter)),
-                    Is.Not.EqualTo(Bits(Math.Abs(value))),
-                    $"{text} could have been as short as {shorter}");
-            }
+            // The same two with one digit fewer. If neither reads back as the value, nothing that
+            // short does.
+            (below, exponent, _) = CutToDigits(value, digits.Length - 1);
+
+            Assert.That(ReadsBackAs(value, below, exponent), Is.False, $"{text} could have been {below}e{exponent}");
+            Assert.That(ReadsBackAs(value, below + 1, exponent), Is.False, $"{text} could have been {below + 1}e{exponent}");
         }
+    }
+
+    [Test]
+    public void Format_FromSeveralThreadsAtOnce_MixesNoText()
+    {
+        // Each thread lays its text out in a buffer it keeps, which must be its own.
+        var expected = new string[FormatsAcrossThreads];
+
+        for (var i = 0; i < expected.Length; i++)
+        {
+            expected[i] = PythonFloat.Format(i / 7.0);
+        }
+
+        var mismatches = 0;
+
+        Parallel.For(0, expected.Length, i =>
+        {
+            if (PythonFloat.Format(i / 7.0) != expected[i])
+            {
+                Interlocked.Increment(ref mismatches);
+            }
+        });
+
+        Assert.That(mismatches, Is.Zero);
     }
 
     #endregion
@@ -237,11 +279,32 @@ public class PythonFloatTests
         // 60 threes after the point
         ["0." + new string('3', 60), 0x3FD5555555555555UL],
 
-        // Exactly halfway between two doubles but for a 1 that lies 900 digits further on, which
-        // is more digits than are read in full: it still tips the number up.
-        ["8.5" + new string('0', 900) + "1e2", 0x408A900000000000UL],
-        ["8.5" + new string('0', 900) + "0e2", 0x408A900000000000UL],
+        // 2**53 + 1 is exactly halfway between two doubles. A 1 that lies 900 digits further on is
+        // past the digits that are read in full, and still tips the number up.
+        ["9007199254740993." + new string('0', 900), 0x4340000000000000UL],
+        ["9007199254740993." + new string('0', 900) + "1", 0x4340000000000001UL],
+
+        // The top 64 bits of these products sit exactly on a tie, and the bits below them don't
+        ["6516315304224647091e15", 0x46F41477654EFED3UL],
+        ["9990972408965454683e8", 0x4589D3788FA447F9UL],
+        ["9105116743071793840e10", 0x45F2633C2ACC94A5UL],
+        ["8392061012473242107e7", 0x45515AB85900DAEDUL],
+
+        // An exponent past 64 bits. This one is 2**64, which would wrap to 0.
+        ["1e18446744073709551616", 0x7FF0000000000000UL],
+        ["-1e18446744073709551616", 0xFFF0000000000000UL],
+        ["1e-18446744073709551616", 0x0000000000000000UL],
+        ["0e99999999999999999999", 0x0000000000000000UL],
     ];
+
+    [Test]
+    public void Parse_ExponentThatMakesUpForTenMillionZeros_IsReadInFull()
+    {
+        const int zeros = 10_000_000;
+
+        // Python: float('0.' + '0' * 10000000 + '1e10000001') -> 1.0
+        Assert.That(PythonFloat.Parse("0." + new string('0', zeros) + $"1e{zeros + 1}"), Is.EqualTo(1.0));
+    }
 
     [TestCaseSource(nameof(ParseCases))]
     public void Parse_Text_ReturnsTheNearestDouble(string text, ulong expectedBits)
@@ -528,24 +591,31 @@ public class PythonFloatTests
         return text.ToString();
     }
 
-    // How many digits a float's text gives it: "1200.0" has two and "1.25e-07" three.
-    static int CountSignificantDigits(string text)
+    // The digits of a float's text that carry its value: "12" for "1200.0", "125" for "1.25e-07".
+    static string SignificantDigits(string text)
     {
-        var mantissa = text.TrimStart('-').Split('e')[0].Replace(".", "").TrimStart('0').TrimEnd('0');
-
-        return Math.Max(mantissa.Length, 1);
+        return text.TrimStart('-').Split('e')[0].Replace(".", "").TrimStart('0').TrimEnd('0');
     }
 
-    // The largest number of that many digits that is no more than the value's magnitude, and the
-    // number one unit of its last digit above it, both as text.
-    static string[] NeighboursWithDigits(double value, int digitCount)
+    // A value's magnitude cut to that many digits, as digits * 10**exponent, and whether what was
+    // cut off is less than (-1), exactly (0) or more than (1) half a unit of the last digit.
+    static (BigInteger Digits, int Exponent, int Side) CutToDigits(double value, int digitCount)
     {
-        // "d.ddd...E+XXX": the exact value to 31 digits.
+        // "d.ddd...E+XXX", with every digit of the exact value.
         var parts = Math.Abs(value).ToString(ExactDigitsFormat, CultureInfo.InvariantCulture).Split('E');
-        var leading = BigInteger.Parse(parts[0].Replace(".", "")[..digitCount], CultureInfo.InvariantCulture);
+        var digits = parts[0].Replace(".", "");
+        var cutOff = digits[digitCount..];
         var exponent = int.Parse(parts[1], CultureInfo.InvariantCulture) - (digitCount - 1);
 
-        return [$"{leading}e{exponent}", $"{leading + 1}e{exponent}"];
+        return (
+            BigInteger.Parse(digits[..digitCount], CultureInfo.InvariantCulture),
+            exponent,
+            Math.Sign(string.CompareOrdinal(cutOff, "5".PadRight(cutOff.Length, '0'))));
+    }
+
+    static bool ReadsBackAs(double value, BigInteger digits, int exponent)
+    {
+        return Bits(RuntimeParse($"{digits}e{exponent}")) == Bits(Math.Abs(value));
     }
 
     // The number exactly halfway between a positive double and the next one up, as

@@ -2771,6 +2771,27 @@ public class LanguageFeatureTests
             new("9007199254740992.0")
         ),
 
+        // The same below -(2**53)
+        new(
+            "-9007199254740993 == -9007199254740992.0",
+            new(false)
+        ),
+
+        new(
+            "-9007199254740993 < -9007199254740992.0",
+            new(true)
+        ),
+
+        new(
+            "-9007199254740993 / 3",
+            new(-3002399751580331.0)
+        ),
+
+        new(
+            "str(3 / -9007199254740993)",
+            new("-3.330669073875469e-16")
+        ),
+
         // Division rounds once, from the exact quotient
         new(
             "9007199254740993 / 3",
@@ -3056,6 +3077,22 @@ public class LanguageFeatureTests
         new(
             "bool(range(-9223372036854775807 - 1, 9223372036854775807))",
             new(true)
+        ),
+
+        // Empty when it ends where it starts, whatever the step
+        new(
+            "len(range(5, 5, 2))",
+            new(0)
+        ),
+
+        new(
+            "len(range(5, 5, -2))",
+            new(0)
+        ),
+
+        new(
+            "bool(range(5, 5, 7))",
+            new(false)
         ),
 
         // And is walked from its start, however long it is
