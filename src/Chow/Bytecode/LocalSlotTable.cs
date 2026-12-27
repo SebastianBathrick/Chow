@@ -18,7 +18,13 @@ namespace Chow.Bytecode
         /// </summary>
         public const int MaxSlots = 64;
 
+        // Up to this many names, comparing them in turn costs no more than hashing the one looked for.
+        const int MaxScannedNames = 8;
+
         readonly string[] _names;
+
+        // Null when there are few enough names to scan.
+        readonly Dictionary<string, int> _slotsByName;
 
         /// <summary>The number of slots a call needs.</summary>
         public int Count => _names.Length;
@@ -35,6 +41,18 @@ namespace Chow.Bytecode
             }
 
             _names = names.ToArray();
+
+            if (_names.Length <= MaxScannedNames)
+            {
+                return;
+            }
+
+            _slotsByName = new Dictionary<string, int>(_names.Length);
+
+            for (var i = 0; i < _names.Length; i++)
+            {
+                _slotsByName.Add(_names[i], i);
+            }
         }
 
         /// <summary>The name of the variable kept in <paramref name="slot"/>.</summary>
@@ -49,7 +67,11 @@ namespace Chow.Bytecode
         /// </summary>
         public bool TryGetSlot(string name, out int slot)
         {
-            // Few functions have more than a handful of locals, and for those a scan beats hashing.
+            if (_slotsByName != null)
+            {
+                return _slotsByName.TryGetValue(name, out slot);
+            }
+
             for (var i = 0; i < _names.Length; i++)
             {
                 if (_names[i] == name)

@@ -179,7 +179,10 @@ namespace Chow.Interpreter.VM
         /// </summary>
         public bool TryGetVariableValue(string name, out SourceValue value)
         {
-            for (var s = CurrFrame.NameLookupScope; s != null; s = s.Parent)
+            var current = CurrFrame.Scope;
+
+            // Locals with slots are read by slot, so a name that gets here isn't bound in their scope.
+            for (var s = current != null && current.HasSlots ? current.Parent : current; s != null; s = s.Parent)
             {
                 if (s.TryGetVariableValue(name, out value))
                 {

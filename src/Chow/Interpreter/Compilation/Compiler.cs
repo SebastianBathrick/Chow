@@ -266,7 +266,7 @@ namespace Chow.Interpreter.Compilation
              * Variable semantics have been verified by SemanticAnalysis between parsing and
              * compilation. The Resolution stamp on this node selects which opcode is emitted:
              * Local → AssignLocalSlot when the name has a slot and AssignLocal when it doesn't,
-             * Global → AssignGlobal, NonLocal → AssignNonLocal.
+             * Global → AssignGlobal (which is every name in a module), NonLocal → AssignNonLocal.
              *
              * [HOW VARIABLE ASSIGNMENTS WORK]
              *

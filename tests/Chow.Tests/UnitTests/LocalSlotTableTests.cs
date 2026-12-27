@@ -10,25 +10,24 @@ public class LocalSlotTableTests
 {
     #region Table
 
-    [Test]
-    public void TryGetSlot_EachName_ReturnsItsPosition()
+    // Short tables are scanned and long ones are hashed, on either side of eight names.
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(8)]
+    [TestCase(9)]
+    [TestCase(LocalSlotTable.MaxSlots)]
+    public void TryGetSlot_EachName_ReturnsItsPosition(int count)
     {
-        var table = new LocalSlotTable(["a", "b", "c"]);
+        var table = new LocalSlotTable(Enumerable.Range(0, count).Select(i => $"v{i}").ToList());
 
-        Assert.That(table.Count, Is.EqualTo(3));
+        Assert.That(table.Count, Is.EqualTo(count));
+        Assert.That(table.TryGetSlot("other", out _), Is.False);
 
         for (var i = 0; i < table.Count; i++)
         {
             Assert.That(table.TryGetSlot(table.GetName(i), out var slot), Is.True);
             Assert.That(slot, Is.EqualTo(i));
         }
-    }
-
-    [Test]
-    public void TryGetSlot_UnknownName_ReturnsFalse()
-    {
-        Assert.That(new LocalSlotTable(["a"]).TryGetSlot("b", out _), Is.False);
-        Assert.That(new LocalSlotTable([]).TryGetSlot("a", out _), Is.False);
     }
 
     [Test]
@@ -98,6 +97,17 @@ public class LocalSlotTableTests
     public void Compile_Module_HasNoTable()
     {
         Assert.That(VirtualMachine.Compile("x = 1").LocalSlots, Is.Null);
+    }
+
+    [Test]
+    public void Compile_ModuleNames_UseTheGlobalInstructions()
+    {
+        var codes = VirtualMachine.Compile("x = 1\nx").Instructions.Select(instr => instr.Code).ToList();
+
+        Assert.That(codes, Does.Contain(OperationCode.AssignGlobal));
+        Assert.That(codes, Does.Contain(OperationCode.PushGlobalValue));
+        Assert.That(codes, Does.Not.Contain(OperationCode.AssignLocal));
+        Assert.That(codes, Does.Not.Contain(OperationCode.PushVariableValue));
     }
 
     [TestCase(LocalSlotTable.MaxSlots, true)]

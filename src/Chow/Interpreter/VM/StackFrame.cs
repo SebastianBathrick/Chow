@@ -28,13 +28,6 @@ namespace Chow.Interpreter.VM
         /// </summary>
         public Scope Scope { get; }
 
-        /// <summary>
-        /// Where looking a variable up by name starts. Not at <see cref="Scope"/> when that has slots:
-        /// its locals are read by slot, so a name that is looked up isn't bound in it. Worked out once
-        /// here because module code reads every variable by name.
-        /// </summary>
-        public Scope NameLookupScope { get; }
-
         /// <summary>The instruction at the current pointer.</summary>
         public Instruction CurrentInstr => _instrs[_instrIdx];
 
@@ -64,7 +57,6 @@ namespace Chow.Interpreter.VM
             BytecodeChunk = bytecodeChunk;
             _instrs = bytecodeChunk.Instructions;
             Scope = scope;
-            NameLookupScope = scope != null && scope.HasSlots ? scope.Parent : scope;
             _instrIdx = InitInstrIdx;
         }
 

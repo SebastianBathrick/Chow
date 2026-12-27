@@ -86,12 +86,11 @@ namespace Chow.Interpreter.Semantics
         static List<string> CollectLocalNames(FunctionNode funcNode, ScopeFrame frame)
         {
             var localNames = new List<string>(frame.Parameters.Count + frame.Bindings.Count);
-            var seen = new HashSet<string>();
 
             // Taken from the node because the frame's set of parameters has no order.
             foreach (var param in funcNode.Params)
             {
-                if (param is NameNode nameNode && seen.Add(nameNode.Name))
+                if (param is NameNode nameNode && !localNames.Contains(nameNode.Name))
                 {
                     localNames.Add(nameNode.Name);
                 }
@@ -99,9 +98,9 @@ namespace Chow.Interpreter.Semantics
 
             foreach (var name in frame.Bindings.Keys)
             {
-                if (!frame.GlobalDeclarations.ContainsKey(name)
-                    && !frame.NonlocalDeclarations.ContainsKey(name)
-                    && seen.Add(name))
+                if (!frame.Parameters.Contains(name)
+                    && !frame.GlobalDeclarations.ContainsKey(name)
+                    && !frame.NonlocalDeclarations.ContainsKey(name))
                 {
                     localNames.Add(name);
                 }
@@ -607,7 +606,8 @@ namespace Chow.Interpreter.Semantics
         {
             var frame = Current;
 
-            if (frame.GlobalDeclarations.ContainsKey(name))
+            // A module's own names are the globals.
+            if (frame.IsModule || frame.GlobalDeclarations.ContainsKey(name))
             {
                 return ScopeType.Global;
             }
