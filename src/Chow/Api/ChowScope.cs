@@ -7,7 +7,9 @@ namespace Chow
     /// </summary>
     public class ChowScope : IChowObject
     {
-        /// <summary>The number of variables defined in the scope.</summary>
+        /// <summary>
+        /// The number of variables defined in the scope. The built-in functions aren't among them.
+        /// </summary>
         public int Length => WrappedObject.Length;
 
         /// <inheritdoc/>
@@ -36,7 +38,12 @@ namespace Chow
             get;
         }
 
-        /// <summary>Gets or sets the value of the named variable, defining it if absent.</summary>
+        /// <summary>
+        /// Gets or sets the value of the named variable, defining it if absent. A variable with the name
+        /// of a built-in function, such as <c>max</c>, takes its place in this scope. The built-in
+        /// functions themselves aren't variables of the scope: run a built-in's name, as in
+        /// <c>ChowEngine.Run("max")</c>, to get it.
+        /// </summary>
         /// <param name="key">The name of the variable to look up or assign.</param>
         /// <returns>The value of the named variable.</returns>
         public ChowObject this[ChowObject key]

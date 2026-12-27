@@ -29,8 +29,9 @@ namespace Chow
         readonly ChowConsole _console;
 
         /// <summary>
-        /// Whether the built-in functions are left out of the scope. <see langword="false"/> by
-        /// default, so the built-in functions are available.
+        /// Whether the scope goes without the built-in functions. <see langword="false"/> by default, so
+        /// they are available. To allow only some of them, exclude them all and assign the ones to
+        /// allow to the scope: <c>scope["len"] = ChowEngine.Run("len")</c>.
         /// </summary>
         public bool ExcludeBuiltIns { get; }
 
@@ -73,7 +74,7 @@ namespace Chow
         }
 
         /// <summary>Returns a copy of these settings that includes or excludes the built-in functions.</summary>
-        /// <param name="excludeBuiltIns">Whether the built-in functions are left out of the scope.</param>
+        /// <param name="excludeBuiltIns">Whether the scope goes without the built-in functions.</param>
         /// <returns>The new settings.</returns>
         public ChowRunSettings WithExcludeBuiltIns(bool excludeBuiltIns = true)
         {

@@ -402,16 +402,13 @@ public class ChowConsoleTests
         });
     }
 
-    // The way to give a script print and nothing else: leave the built-ins out, then copy print in
-    // from a scope that has them.
+    // The way to give a script print and nothing else: leave the built-ins out, then assign print.
     [Test]
     public void Run_PrintCopiedIntoScopeWithoutBuiltIns_PrintsToTheRunningConsole()
     {
         var console = new RecordingConsole();
-        var donor = new ChowScope();
         var script = new ChowScope();
-        ChowEngine.Run(string.Empty, donor);
-        script["print"] = donor["print"];
+        script["print"] = ChowEngine.Run("print");
 
         ChowEngine.Run("print('allowed')", script, With(console).WithExcludeBuiltIns());
 
@@ -472,10 +469,9 @@ public class ChowConsoleTests
     public void HostCallOfPrintItself_UsesDefaultConsole()
     {
         var console = new RecordingConsole();
-        var scope = new ChowScope();
-        ChowEngine.Run(string.Empty, scope, With(console));
+        var print = ChowEngine.Run("print", settings: With(console));
 
-        var systemOutput = CaptureSystemConsole(() => scope["print"].CallSelf("direct", 1L));
+        var systemOutput = CaptureSystemConsole(() => print.CallSelf("direct", 1L));
 
         Assert.Multiple(() =>
         {

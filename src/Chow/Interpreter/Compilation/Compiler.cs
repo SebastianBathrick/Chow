@@ -4,6 +4,7 @@ using Chow.Bytecode;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
+using Chow.StandardLibrary.BuiltIns;
 using Chow.Syntax;
 
 namespace Chow.Interpreter.Compilation
@@ -759,9 +760,25 @@ namespace Chow.Interpreter.Compilation
                 return;
             }
 
+            // Most likely the built-in, so the instruction carries its index. A variable of that name
+            // still comes first, and so does the scope's choice to go without built-ins: both are only
+            // known at run time.
+            if (IsReadFromEveryScope(resolution) && BuiltInFunctions.TryGetIndex(name, out var builtInIdx))
+            {
+                _bytecodeChunk.Add(OperationCode.PushBuiltInOrVariable, line, builtInIdx);
+                return;
+            }
+
             // Registered here too, in case the variable is declared in an enclosing scope.
             var nameIdx = _bytecodeChunk.RegisterVariableName(name);
             _bytecodeChunk.Add(GetScopeReadOpCode(resolution), line, nameIdx);
+        }
+
+        // False for a name declared `global` or `nonlocal` in a function, which skips scopes. A module
+        // only has the one scope, where every name is global.
+        bool IsReadFromEveryScope(ScopeType resolution)
+        {
+            return resolution == ScopeType.Local || (IsModuleCode && resolution == ScopeType.Global);
         }
 
         // ScopeType.Local only means the name isn't declared global or nonlocal, so whether it is one

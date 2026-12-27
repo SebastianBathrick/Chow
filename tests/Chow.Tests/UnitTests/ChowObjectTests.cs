@@ -1127,7 +1127,7 @@ public class ChowObjectTests
     [Test]
     public void CallSelf_BuiltInFunction_ReturnsResult()
     {
-        var abs = RunAndGet("", "abs");
+        var abs = ChowEngine.Run("abs");
 
         Assert.That(abs.CallSelf(-5L), Is.EqualTo((ChowObject)5L));
     }
@@ -1135,7 +1135,7 @@ public class ChowObjectTests
     [Test]
     public void CallSelf_BuiltInType_ConstructsValue()
     {
-        var str = RunAndGet("", "str");
+        var str = ChowEngine.Run("str");
 
         Assert.That(str.CallSelf(12L), Is.EqualTo((ChowObject)"12"));
     }
@@ -1154,7 +1154,7 @@ public class ChowObjectTests
     [Test]
     public void CallSelf_BuiltInFunctionWithWrongArgumentCount_ThrowsTypeErrorWithPythonMessage()
     {
-        var len = RunAndGet("", "len");
+        var len = ChowEngine.Run("len");
 
         var exception = Assert.Throws<DataTypeException>(() => len.CallSelf());
 
@@ -1166,8 +1166,8 @@ public class ChowObjectTests
     {
         Assert.Multiple(() =>
         {
-            Assert.That(RunAndGet("", "len").ToString(), Is.EqualTo("<built-in function len>"));
-            Assert.That(RunAndGet("", "int").ToString(), Is.EqualTo("<class 'int'>"));
+            Assert.That(ChowEngine.Run("len").ToString(), Is.EqualTo("<built-in function len>"));
+            Assert.That(ChowEngine.Run("int").ToString(), Is.EqualTo("<class 'int'>"));
         });
     }
 

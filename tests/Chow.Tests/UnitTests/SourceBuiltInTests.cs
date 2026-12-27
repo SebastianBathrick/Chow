@@ -46,23 +46,43 @@ public class SourceBuiltInTests
     }
 
     [Test]
-    public void AssignTo_NewScope_BindsEveryBuiltInToItsName()
+    public void TryGetValue_NameOfEachBuiltIn_ReturnsIt()
     {
-        var scope = new Scope();
-
-        BuiltInFunctions.AssignTo(scope);
-
         Assert.Multiple(() =>
         {
-            Assert.That(scope.Count, Is.EqualTo(BuiltInNames.Length));
-
             foreach (var builtIn in BuiltInFunctions.All)
             {
                 var name = builtIn.Signature.Name;
 
-                Assert.That(scope.GetVariableValue(name).ToObject(), Is.SameAs(builtIn), name);
+                Assert.That(BuiltInFunctions.TryGetValue(name, out var value), Is.True, name);
+                Assert.That(value.ToObject(), Is.SameAs(builtIn), name);
             }
         });
+    }
+
+    // The compiler puts the index into an instruction and the VM reads it back.
+    [Test]
+    public void TryGetIndex_NameOfEachBuiltIn_LeadsBackToIt()
+    {
+        Assert.Multiple(() =>
+        {
+            foreach (var builtIn in BuiltInFunctions.All)
+            {
+                var name = builtIn.Signature.Name;
+
+                Assert.That(BuiltInFunctions.TryGetIndex(name, out var index), Is.True, name);
+                Assert.That(BuiltInFunctions.GetName(index), Is.EqualTo(name));
+                Assert.That(BuiltInFunctions.GetValue(index).ToObject(), Is.SameAs(builtIn), name);
+            }
+        });
+    }
+
+    [TestCase("sorted")]
+    [TestCase("Len")]
+    [TestCase("")]
+    public void TryGetValue_AnyOtherName_ReturnsFalse(string name)
+    {
+        Assert.That(BuiltInFunctions.TryGetValue(name, out _), Is.False);
     }
 
     // The VM decides how to call a built-in from its signature alone, so the mark there has to

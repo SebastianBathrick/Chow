@@ -210,6 +210,17 @@ ChowEngine.Run("x = 1 + 2", new ChowScope(), settings);
 
 Exceeding the recursion limit raises `RecursionError: maximum recursion depth of 5000 exceeded`. A scope's first run decides whether it has built-ins, so later runs on the same scope must pass the same `ExcludeBuiltIns` value.
 
+Built-ins aren't variables of the scope, so `scope["len"]` isn't set unless you set it. A value you do set takes the built-in's place in that scope. To allow only some built-ins, leave them all out and assign the ones you want:
+
+```csharp
+var scope = new ChowScope();
+scope["len"] = ChowEngine.Run("len");
+
+var settings = new ChowRunSettings().WithExcludeBuiltIns();
+ChowEngine.Run("len([1, 2])", scope, settings);  // 2
+ChowEngine.Run("max(1, 2)", scope, settings);    // raises NameError
+```
+
 **Redirect `print`, `input` and `clear`:**
 
 ```csharp

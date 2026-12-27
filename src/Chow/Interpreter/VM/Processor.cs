@@ -165,6 +165,9 @@ namespace Chow.Interpreter.VM
                     case OperationCode.PushModuleValue:
                         ExecutePushModuleValue(instr.Operand);
                         break;
+                    case OperationCode.PushBuiltInOrVariable:
+                        ExecutePushBuiltInOrVariable(instr.Operand);
+                        break;
                     case OperationCode.PushGlobalValue:
                         ExecutePushGlobalValue(instr.Operand);
                         break;
@@ -413,12 +416,13 @@ namespace Chow.Interpreter.VM
                 return;
             }
 
-            // Read before it was assigned, so an enclosing or module variable of that name is used.
+            // Read before it was assigned, so an enclosing or module variable of that name is used, or
+            // else a built-in.
             var varName = _callStack.CurrentBytecodeChunk.LocalSlots.GetName(slot);
 
             if (!_callStack.TryGetVariableValue(varName, out var varValue))
             {
-                throw new UndefinedNameException(varName, _callStack.CurrentLineNum);
+                varValue = _callStack.GetBuiltIn(varName);
             }
 
             _valStack.Push(varValue);
@@ -435,13 +439,13 @@ namespace Chow.Interpreter.VM
 
         void ExecutePushVariableValue(int operand)
         {
-            // Operand -> name via BytecodeChunk. Semantic analysis is responsible for ensuring the
-            // name exists before this op runs.
+            // Operand -> name via BytecodeChunk. A name that no scope has bound is a built-in, or else
+            // undefined.
             var varName = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
 
             if (!_callStack.TryGetVariableValue(varName, out var varValue))
             {
-                throw new UndefinedNameException(varName, _callStack.CurrentLineNum);
+                varValue = _callStack.GetBuiltIn(varName);
             }
 
             _valStack.Push(varValue);
@@ -461,10 +465,16 @@ namespace Chow.Interpreter.VM
 
             if (!_callStack.TryGetModuleValue(varName, out var varValue))
             {
-                throw new UndefinedNameException(varName, _callStack.CurrentLineNum);
+                varValue = _callStack.GetBuiltIn(varName);
             }
 
             _valStack.Push(varValue);
+        }
+
+        void ExecutePushBuiltInOrVariable(int builtInIdx)
+        {
+            _callStack.GetBuiltInOrVariable(builtInIdx, out var value);
+            _valStack.Push(value);
         }
 
         void ExecutePushGlobalValue(int operand)
@@ -473,7 +483,7 @@ namespace Chow.Interpreter.VM
 
             if (!_callStack.TryGetGlobal(varName, out var varValue))
             {
-                throw new UndefinedNameException(varName, _callStack.CurrentLineNum);
+                varValue = _callStack.GetBuiltIn(varName);
             }
 
             _valStack.Push(varValue);

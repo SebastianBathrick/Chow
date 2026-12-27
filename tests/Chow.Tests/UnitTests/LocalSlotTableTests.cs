@@ -123,6 +123,47 @@ public class LocalSlotTableTests
         Assert.That(codes, Does.Not.Contain(OperationCode.PushModuleValue));
     }
 
+    // The name of a built-in is most likely the built-in, so it is read through an index of its own.
+    // Not when it is one of the function's locals, or declared global, which skips the scopes between.
+    [TestCase("def f():\n    return len", OperationCode.PushBuiltInOrVariable)]
+    [TestCase("def f():\n    return f'{len}'", OperationCode.PushBuiltInOrVariable)]
+    [TestCase("def f(len):\n    return len", OperationCode.PushLocalSlotValue)]
+    [TestCase("def f():\n    global len\n    return len", OperationCode.PushGlobalValue)]
+    [TestCase("def f():\n    return other", OperationCode.PushVariableValue)]
+    public void Compile_NameReadInFunction_UsesTheInstructionForItsKind(string source, object expected)
+    {
+        var codes = CompileFunction(source).Instructions.Select(instr => instr.Code).ToList();
+        OperationCode[] reads =
+        [
+            OperationCode.PushBuiltInOrVariable, OperationCode.PushLocalSlotValue, OperationCode.PushGlobalValue,
+            OperationCode.PushVariableValue, OperationCode.PushModuleValue
+        ];
+
+        Assert.That(codes.Where(code => reads.Contains(code)), Is.EqualTo(new[] { (OperationCode)expected }));
+    }
+
+    [Test]
+    public void Compile_BuiltInNameInModule_IsReadByIndex()
+    {
+        var codes = VirtualMachine.Compile("len").Instructions.Select(instr => instr.Code).ToList();
+
+        Assert.That(codes, Does.Contain(OperationCode.PushBuiltInOrVariable));
+        Assert.That(codes, Does.Not.Contain(OperationCode.PushModuleValue));
+    }
+
+    // A function with too many locals for slots keeps them by name, so a local called len is found by
+    // the same walk that ends at the built-in.
+    [TestCase("", 2L)]
+    [TestCase("    def len(items):\n        return 99\n", 99L)]
+    public void Run_BuiltInNameInFunctionWithoutSlots_LocalComesFirst(string localLen, long expected)
+    {
+        var locals = string.Concat(Enumerable.Range(0, LocalSlotTable.MaxSlots + 1).Select(i => $"    v{i} = {i}\n"));
+
+        var result = ChowEngine.Run($"def f():\n{locals}{localLen}    return len([1, 2])\nf()");
+
+        Assert.That(result, Is.EqualTo((ChowObject)expected));
+    }
+
     [TestCase(LocalSlotTable.MaxSlots, true)]
     [TestCase(LocalSlotTable.MaxSlots + 1, false)]
     public void Compile_FunctionAtTheSlotLimit_HasTableOnlyWhenItFits(int localCount, bool hasTable)

@@ -84,6 +84,62 @@ public class ChowScopeTests
         });
     }
 
+    #region Built-Ins
+
+    // The built-ins are shared by every scope and are none of its variables, as in CPython, where a
+    // module has no attribute called len.
+    [Test]
+    public void Length_AfterARun_CountsOnlyTheScopesOwnVariables()
+    {
+        var scope = new ChowScope();
+
+        ChowEngine.Run("x = len([1, 2])", scope);
+
+        Assert.That(scope.Length, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void Indexer_NameOfABuiltIn_IsNotSet()
+    {
+        var scope = new ChowScope();
+        ChowEngine.Run("x = len([1, 2])", scope);
+
+        Assert.Throws<KeyNotFoundException>(() => _ = scope["len"]);
+    }
+
+    [Test]
+    public void Run_BuiltInNameSetBeforeTheFirstRun_ScriptSeesTheHostsValue()
+    {
+        var scope = new ChowScope();
+        scope["max"] = 5L;
+
+        var first = ChowEngine.Run("max", scope);
+        var second = ChowEngine.Run("max", scope);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first == 5L, Is.True);
+            Assert.That(second == 5L, Is.True);
+            Assert.That(scope["max"] == 5L, Is.True);
+        });
+    }
+
+    [Test]
+    public void Run_BuiltInReplacedInOneScope_OtherScopesKeepIt()
+    {
+        var replaced = new ChowScope();
+        var other = new ChowScope();
+        ChowEngine.Run("len = 5", replaced);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ChowEngine.Run("len", replaced) == 5L, Is.True);
+            Assert.That(ChowEngine.Run("len([1, 2])", other) == 2L, Is.True);
+        });
+    }
+
+    #endregion
+
     #region Functions Called From Another Scope
 
     // The expected values are what CPython 3.11 gives when the library is a module of its own and the

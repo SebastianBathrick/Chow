@@ -1,7 +1,6 @@
 using System;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
-using Chow.StandardLibrary.BuiltIns;
 
 namespace Chow
 {
@@ -92,18 +91,14 @@ namespace Chow
         {
             var previousSettings = scope.RunSettings;
 
-            // A scope's first run decides whether it has built-ins, since they can't be taken back out.
+            // A scope's first run decides whether it has built-ins, so a later run that leaves the setting
+            // out can't give them to a scope that was meant to go without.
             if (previousSettings.HasValue && previousSettings.Value.ExcludeBuiltIns != settings.ExcludeBuiltIns)
             {
                 throw new ArgumentException(
                     $"The scope was first run with {nameof(ChowRunSettings.ExcludeBuiltIns)} set to "
                     + $"{previousSettings.Value.ExcludeBuiltIns}, so every run on it must use the same value",
                     nameof(settings));
-            }
-
-            if (!previousSettings.HasValue && !settings.ExcludeBuiltIns)
-            {
-                BuiltInFunctions.AssignTo(scope);
             }
 
             // Stored on every run, so host calls into the scope's functions use the latest recursion limit.

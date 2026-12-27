@@ -6245,6 +6245,95 @@ public class LanguageFeatureTests
             "<built-in method append of list object>"
         ),
 
+        // A built-in is found wherever the code that names it runs, once no variable of that name is.
+        new(
+            """
+            def outer(items):
+                def inner():
+                    return len(items) + max(1, 2)
+                return inner()
+            outer([1, 2, 3])
+            """,
+            new(5)
+        ),
+
+        new(
+            """
+            class Box:
+                def __init__(self, items):
+                    self.size = len(items)
+                def text(self):
+                    return str(self.size) + str(abs(-1))
+            Box([1, 2]).text()
+            """,
+            new("21")
+        ),
+
+        new(
+            """
+            def text(items):
+                return f"{len(items)}-{max(3, 4)}"
+            text([1, 2]) + f"/{min(5, 6)}"
+            """,
+            new("2-4/5")
+        ),
+
+        new(
+            """
+            def f():
+                global len
+                return len([1, 2])
+            f()
+            """,
+            new(2)
+        ),
+
+        // A variable with a built-in's name takes its place, for exactly the code that can see it.
+        new(
+            """
+            def size(items):
+                return len(items)
+            before = size([1, 2])
+            def len(items):
+                return 99
+            str([before, size([1, 2])])
+            """,
+            new("[2, 99]")
+        ),
+
+        new(
+            """
+            def replace():
+                global abs
+                abs = 5
+            before = abs(-3)
+            replace()
+            before + abs
+            """,
+            new(8)
+        ),
+
+        new(
+            """
+            def add_one(max):
+                return max + 1
+            add_one(1) + max(2, 3)
+            """,
+            new(5)
+        ),
+
+        new(
+            """
+            def outer():
+                min = 7
+                def inner():
+                    return min
+                return inner()
+            outer() + min(1, 2)
+            """,
+            new(8)
+        ),
+
         // NOTE: Deferred niche built-in syntax/behavior not yet confirmed in Chow:
         // clear, print/input output assertions, dict kwargs/mapping-protocol variants, and ValueError-specific parity checks.
     ];

@@ -4,7 +4,8 @@ using Chow.SourceData;
 namespace Chow.StandardLibrary.BuiltIns
 {
     /// <summary>
-    /// The built-in functions and types a scope starts with, unless its first run excludes them.
+    /// The built-in functions and types every scope shares. A name that no scope binds is looked up
+    /// here, unless the scope's runs exclude the built-ins, so a scope only holds its own variables.
     /// </summary>
     static class BuiltInFunctions
     {
@@ -34,24 +35,50 @@ namespace Chow.StandardLibrary.BuiltIns
             new BuiltInFrozenSet()
         };
 
-        // The same built-ins as the name and the value AssignTo stores, worked out once: a host
-        // that gives every script its own scope runs AssignTo for each one.
+        // The same built-ins as names, values and the index of each name, worked out once. Never
+        // written to again, so any number of threads can read them. The compiler puts an index into
+        // the instruction that reads a built-in, which spares the VM a lookup by name.
         static readonly string[] Names = CreateNames();
         static readonly SourceValue[] Values = CreateValues();
+        static readonly Dictionary<string, int> Indexes = CreateIndexes();
 
-        /// <summary>The built-ins, in the order <see cref="AssignTo"/> assigns them.</summary>
+        /// <summary>Every built-in, once each.</summary>
         public static IReadOnlyList<SourceBuiltIn> All => BuiltIns;
 
-        /// <summary>
-        /// Assigns each built-in to the variable its signature names, as a scope's first run does.
-        /// </summary>
-        public static void AssignTo(Scope scope)
+        /// <summary>Looks up the built-in called <paramref name="name"/>.</summary>
+        /// <returns>False if there is no built-in of that name.</returns>
+        public static bool TryGetValue(string name, out SourceValue value)
         {
-            for (var i = 0; i < Values.Length; i++)
+            if (Indexes.TryGetValue(name, out var index))
             {
-                var value = Values[i];
-                scope.AssignVariableValue(Names[i], ref value);
+                value = Values[index];
+                return true;
             }
+
+            value = SourceValue.None;
+            return false;
+        }
+
+        /// <summary>
+        /// Looks up the index of the built-in called <paramref name="name"/>, for
+        /// <see cref="GetName"/> and <see cref="GetValue"/>. It stays the same while the process runs.
+        /// </summary>
+        /// <returns>False if there is no built-in of that name.</returns>
+        public static bool TryGetIndex(string name, out int index)
+        {
+            return Indexes.TryGetValue(name, out index);
+        }
+
+        /// <summary>The name of the built-in at <paramref name="index"/>.</summary>
+        public static string GetName(int index)
+        {
+            return Names[index];
+        }
+
+        /// <summary>The built-in at <paramref name="index"/>, as a value.</summary>
+        public static ref readonly SourceValue GetValue(int index)
+        {
+            return ref Values[index];
         }
 
         static string[] CreateNames()
@@ -76,6 +103,18 @@ namespace Chow.StandardLibrary.BuiltIns
             }
 
             return values;
+        }
+
+        static Dictionary<string, int> CreateIndexes()
+        {
+            var indexes = new Dictionary<string, int>(BuiltIns.Length);
+
+            for (var i = 0; i < BuiltIns.Length; i++)
+            {
+                indexes.Add(BuiltIns[i].Signature.Name, i);
+            }
+
+            return indexes;
         }
     }
 }

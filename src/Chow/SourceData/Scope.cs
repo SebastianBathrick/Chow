@@ -61,8 +61,15 @@ namespace Chow.SourceData
                 }
 
                 _runSettings.Value = value.Value;
+                _runSettings.HasBuiltIns = !value.Value.ExcludeBuiltIns;
             }
         }
+
+        /// <summary>
+        /// Whether code defined in this scope can use the built-in functions. False until the scope's
+        /// first run. Only meaningful on a module-level scope.
+        /// </summary>
+        public bool HasBuiltIns => _runSettings != null && _runSettings.HasBuiltIns;
 
         /// <summary>The number of variables bound in this scope. Does not consult <see cref="Parent"/>.</summary>
         public int Count => HasSlots ? CountAssignedSlots() : _varMap.Count;
@@ -256,6 +263,10 @@ namespace Chow.SourceData
         sealed class RunSettingsHolder
         {
             public ChowRunSettings Value { get; set; }
+
+            // Kept beside the settings because every use of a built-in asks for it, and Value copies
+            // them all.
+            public bool HasBuiltIns { get; set; }
         }
     }
 }

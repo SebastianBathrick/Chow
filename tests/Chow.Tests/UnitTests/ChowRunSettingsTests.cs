@@ -178,6 +178,76 @@ public class ChowRunSettingsTests
         Assert.Throws<UndefinedNameException>(() => ChowEngine.Run("len([x])", scope, settings));
     }
 
+    // Three ways to read the name: in the module, in a function, and past the scopes through global.
+    [TestCase("x = 1\nlen([x])", 2)]
+    [TestCase("def f():\n    return len([1])\n\nf()", 2)]
+    [TestCase("def f():\n    global len\n    return len([1])\n\nf()", 3)]
+    public void Run_ExcludedBuiltIn_NameErrorHasTheLineThatNamesIt(string source, int expectedLine)
+    {
+        var exception = Assert.Throws<UndefinedNameException>(
+            () => ChowEngine.Run(source, settings: new ChowRunSettings().WithExcludeBuiltIns()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exception!.LineNumber, Is.EqualTo(expectedLine));
+            Assert.That(exception.Message, Does.StartWith("NameError: name 'len' is not defined"));
+        });
+    }
+
+    // The way to allow some built-ins and no others: leave them all out, then assign the ones to allow.
+    [Test]
+    public void Run_BuiltInAssignedToScopeWithoutThem_IsTheOnlyOne()
+    {
+        var scope = new ChowScope();
+        var settings = new ChowRunSettings().WithExcludeBuiltIns();
+        scope["len"] = ChowEngine.Run("len");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ChowEngine.Run("len([1, 2])", scope, settings), Is.EqualTo((ChowObject)2L));
+            Assert.Throws<UndefinedNameException>(() => ChowEngine.Run("max(1, 2)", scope, settings));
+        });
+    }
+
+    // Whether a function has built-ins depends on the scope it was defined in and not on its caller,
+    // as in CPython, where the built-ins belong to the function's globals.
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void Run_FunctionFromAnotherScope_HasTheBuiltInsOfItsOwnScope(bool libraryExcludes, bool callerExcludes)
+    {
+        var library = new ChowScope();
+        var caller = new ChowScope();
+        var callerSettings = new ChowRunSettings().WithExcludeBuiltIns(callerExcludes);
+        ChowEngine.Run(
+            "def size(items):\n    return len(items)",
+            library,
+            new ChowRunSettings().WithExcludeBuiltIns(libraryExcludes));
+        caller["size"] = library["size"];
+
+        if (libraryExcludes)
+        {
+            Assert.Throws<UndefinedNameException>(() => ChowEngine.Run("size([1, 2])", caller, callerSettings));
+            return;
+        }
+
+        Assert.That(ChowEngine.Run("size([1, 2])", caller, callerSettings), Is.EqualTo((ChowObject)2L));
+    }
+
+    // A compiled program isn't tied to the built-ins of the first scope it runs in.
+    [Test]
+    public void Run_OneProgramWithAndWithoutBuiltIns_FollowsEachScope()
+    {
+        var program = ChowEngine.Compile("def size(items):\n    return len(items)\nsize([1, 2]) + len([3])");
+        var excluding = new ChowRunSettings().WithExcludeBuiltIns();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ChowEngine.Run(program), Is.EqualTo((ChowObject)3L));
+            Assert.Throws<UndefinedNameException>(() => ChowEngine.Run(program, settings: excluding));
+            Assert.That(ChowEngine.Run(program), Is.EqualTo((ChowObject)3L));
+        });
+    }
+
     [Test]
     public void Run_ScopeRerunWithNewDepth_UsesNewDepth()
     {

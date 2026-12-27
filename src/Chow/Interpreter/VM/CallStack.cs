@@ -1,16 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Chow.Bytecode;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
+using Chow.StandardLibrary.BuiltIns;
 
 namespace Chow.Interpreter.VM
 {
     /// <summary>
     /// Owns the module frame plus a stack of function-call frames, and exposes scope-aware
     /// variable operations that route through the active frame. Implements the LEGB lookup
-    /// chain (L → E* → G) via <see cref="Scope.Parent"/> walking; assignments always
-    /// land in the current frame's scope (Python local-by-default).
+    /// chain (L → E* → G) via <see cref="Scope.Parent"/> walking, then B through
+    /// <see cref="GetBuiltIn"/>; assignments always land in the current frame's scope (Python
+    /// local-by-default).
     /// </summary>
     class CallStack
     {
@@ -133,6 +136,78 @@ namespace Chow.Interpreter.VM
         public bool TryGetGlobal(string name, out SourceValue value)
         {
             return GlobalScope.TryGetVariableValue(name, out value);
+        }
+
+        /// <summary>
+        /// Returns the built-in called <paramref name="name"/>, for a name that no scope the running
+        /// code can see has bound. Whether there are built-ins at all is up to the module scope the
+        /// code was defined in, as it is in CPython. Throws <see cref="UndefinedNameException"/> if
+        /// there is no such built-in.
+        /// </summary>
+        // Kept out of line so that reading a variable, which never gets here, stays as small as it was.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public SourceValue GetBuiltIn(string name)
+        {
+            return GlobalScope.HasBuiltIns && BuiltInFunctions.TryGetValue(name, out var value)
+                ? value
+                : throw new UndefinedNameException(name, CurrentLineNum);
+        }
+
+        /// <summary>
+        /// Resolves the name of the built-in at <paramref name="builtInIdx"/> by walking Local →
+        /// Enclosing(s) → Module, and gives the built-in itself if none of them binds the name. The
+        /// same as <see cref="TryGetVariableValue"/> followed by <see cref="GetBuiltIn"/>, with one
+        /// lookup by name less and one walk up the scopes less.
+        /// </summary>
+        // Inlined, with the walk and the error in methods of their own, because module code has only
+        // the one scope to look in. Written as one method with a loop, using a built-in was 2 to 3%
+        // slower on WebAssembly than it was when each scope held the built-ins.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void GetBuiltInOrVariable(int builtInIdx, out SourceValue value)
+        {
+            var name = BuiltInFunctions.GetName(builtInIdx);
+            var scope = CurrFrame.Scope;
+
+            if (scope.Parent != null)
+            {
+                scope = FindBindingOrModuleScope(scope, name);
+            }
+
+            if (scope.TryGetVariableValue(name, out value))
+            {
+                return;
+            }
+
+            if (!scope.HasBuiltIns)
+            {
+                ThrowUndefinedName(name);
+            }
+
+            value = BuiltInFunctions.GetValue(builtInIdx);
+        }
+
+        // The nearest scope of a function that binds `name`, or else the module scope, whether or not
+        // that binds it.
+        static Scope FindBindingOrModuleScope(Scope scope, string name)
+        {
+            // Locals with slots are read by slot, so a name that gets here isn't bound in their scope.
+            if (scope.HasSlots)
+            {
+                scope = scope.Parent;
+            }
+
+            while (scope.Parent != null && !scope.TryGetVariableValue(name, out _))
+            {
+                scope = scope.Parent;
+            }
+
+            return scope;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void ThrowUndefinedName(string name)
+        {
+            throw new UndefinedNameException(name, CurrentLineNum);
         }
 
         /// <summary>

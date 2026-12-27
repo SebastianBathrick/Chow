@@ -31,6 +31,7 @@ namespace Chow.Bytecode
         AssignGlobal,
         PushGlobalValue,
         PushModuleValue,
+        PushBuiltInOrVariable,
         AssignNonLocal,
         PushNonLocalValue,
         PushReturnValue,

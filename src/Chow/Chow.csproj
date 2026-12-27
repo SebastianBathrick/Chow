@@ -34,7 +34,8 @@ New in the API:
 
 Breaking changes:
 - ChowObject.Call is now ChowObject.CallMethod.
-- ChowEngine.Run takes a ChowRunSettings in place of the useBuiltIns argument. Use new ChowRunSettings().WithExcludeBuiltIns() to run without built-ins.</PackageReleaseNotes>
+- ChowEngine.Run takes a ChowRunSettings in place of the useBuiltIns argument. Use new ChowRunSettings().WithExcludeBuiltIns() to run without built-ins.
+- Built-in functions are no longer variables of a ChowScope. They don't count toward Length, and scope["len"] isn't set unless you set it. Use ChowEngine.Run("len") to get one. A value set under a built-in's name before the first run is now kept.</PackageReleaseNotes>
     </PropertyGroup>
 
     <ItemGroup>
