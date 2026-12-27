@@ -662,6 +662,46 @@ public class ChowObjectTests
         Assert.That(left, Is.EqualTo(right));
     }
 
+    // Read twice, so a method is bound twice and a range is made twice.
+    [TestCase("cow", true)]
+    [TestCase("Cow", true)]
+    [TestCase("cow.moo", true)]
+    [TestCase("range(0, 3, 2)", true)]
+    [TestCase("range(4, 4)", true)]
+    [TestCase("Cow()", false)]
+    public void Equals_ObjectReadTwice_MatchesPythonEquality(string expression, bool expected)
+    {
+        var scope = new ChowScope();
+        ChowEngine.Run("class Cow:\n    def moo(self):\n        return 1\ncow = Cow()", scope);
+
+        var first = ChowEngine.Run(expression, scope);
+        var second = ChowEngine.Run(expression, scope);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first == second, Is.EqualTo(expected));
+            Assert.That(ChowEngine.Run($"({expression}) == ({expression})", scope) == true, Is.EqualTo(expected));
+
+            if (expected)
+            {
+                Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+            }
+        });
+    }
+
+    [Test]
+    public void GetHashCode_EqualRangesWrittenDifferently_SameHashCode()
+    {
+        var left = ChowEngine.Run("range(0, 3, 2)");
+        var right = ChowEngine.Run("range(0, 4, 2)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(left == right, Is.True);
+            Assert.That(left.GetHashCode(), Is.EqualTo(right.GetHashCode()));
+        });
+    }
+
     [Test]
     public void GetHashCode_EqualValues_SameHashCode()
     {

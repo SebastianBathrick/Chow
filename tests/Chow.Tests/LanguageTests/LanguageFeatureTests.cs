@@ -3759,6 +3759,32 @@ public class LanguageFeatureTests
             TrueChow
         ),
 
+        // Ranges are equal when they give the same values
+        new(
+            "str([range(3) == range(3), range(3) != range(3), range(3) == range(0, 3, 1), range(3) == range(1, 3)])",
+            new("[True, False, True, False]")
+        ),
+
+        new(
+            "str([range(0) == range(5, 5), range(5, 5) == range(3, 0), range(0) == range(1)])",
+            new("[True, True, False]")
+        ),
+
+        new(
+            "str([range(1) == range(0, 1, 7), range(1, 2) == range(1, 9, 20), range(1) == range(1, 2)])",
+            new("[True, True, False]")
+        ),
+
+        new(
+            "str([range(0, 3, 2) == range(0, 4, 2), range(0, 3) == range(0, 3, 2), range(2, -1, -1) == range(2, -1, -1)])",
+            new("[True, False, True]")
+        ),
+
+        new(
+            "str([range(3) == [0, 1, 2], range(3) in [range(0, 3)], [range(3)] == [range(3)]])",
+            new("[False, True, True]")
+        ),
+
         #endregion
     ];
 
@@ -4674,6 +4700,89 @@ public class LanguageFeatureTests
             total([Box(1), Box(2), Box(3)])
             """,
             6
+        ),
+
+        // An instance, a class and a function equal only themselves
+        new(
+            """
+            class Cow:
+                def moo(self):
+                    return 1
+
+            def graze():
+                return 2
+
+            a = Cow()
+            b = Cow()
+            herd = [a, b]
+            str([a == a, a != a, a == b, a != b, a == 1, a == None])
+            """,
+            new("[True, False, False, True, False, False]")
+        ),
+
+        new(
+            """
+            class Cow:
+                def moo(self):
+                    return 1
+
+            def graze():
+                return 2
+
+            a = Cow()
+            b = Cow()
+            herd = [a, b]
+            str([Cow == Cow, Cow != Cow, Cow == a, graze == graze, graze != graze, graze == Cow])
+            """,
+            new("[True, False, False, True, False, False]")
+        ),
+
+        new(
+            """
+            class Cow:
+                def moo(self):
+                    return 1
+
+            def graze():
+                return 2
+
+            a = Cow()
+            b = Cow()
+            herd = [a, b]
+            str([a in herd, Cow() in herd, [a] == [a], {'x': a} == {'x': a}, [a] == [b]])
+            """,
+            new("[True, False, True, True, False]")
+        ),
+
+        new(
+            """
+            class Cow:
+                def moo(self):
+                    return 1
+
+            def graze():
+                return 2
+
+            a = Cow()
+            b = Cow()
+            herd = [a, b]
+            str([a.moo == a.moo, a.moo != a.moo, a.moo == b.moo, Cow.moo == Cow.moo, a.moo == Cow.moo, a.moo in [a.moo]])
+            """,
+            new("[True, False, False, True, False, True]")
+        ),
+
+        new(
+            """
+            class Cow:
+                pass
+
+            a = Cow()
+            b = Cow()
+            herd = [a, b]
+            herd.remove(b)
+            str([len(herd), herd[0] == a])
+            """,
+            new("[1, True]")
         ),
 
         // NOTE: Deferred class features: inheritance, polymorphism, dunder dispatch

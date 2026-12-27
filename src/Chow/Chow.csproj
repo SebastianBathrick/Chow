@@ -7,7 +7,7 @@
         <RepositoryType>git</RepositoryType>
         <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
         <Copyright>Copyright © 2026 Sebastian Bathrick</Copyright>
-        <Version>0.3.0</Version>
+        <Version>0.3.1</Version>
         <AssemblyName>Chow</AssemblyName>
         <GenerateDocumentationFile>True</GenerateDocumentationFile>
         <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>
@@ -18,28 +18,11 @@
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <PackageIcon>chow-icon.png</PackageIcon>
-        <PackageReleaseNotes>Changes since 0.2.0.
-
-New in the language:
-- Modules and packages: import a.b as c, and from a import b as c.
-
-New in the API:
-- ChowModule and ChowPackage: make modules for scripts to import, or run one with ChowEngine.Run.
-- ChowScope.AddFunction takes a lambda with no cast, and ChowScope.TryGetValue reads a variable that may not be set.
-- ChowException.ModuleName: the imported module an error occurred in.
+        <PackageReleaseNotes>Changes since 0.3.0.
 
 Fixed:
-- return inside a for loop no longer leaves a value behind that could change the caller's result.
-- global in a function uses the scope the function was defined in, even when another scope's script calls it.
-- round() of a float between 2 ** 52 and 2 ** 53 is no longer off by one in Unity IL2CPP builds.
-
-Faster: function locals, module-level names, and the first run of a scope.
-
-Breaking changes:
-- Built-in functions are no longer variables of a ChowScope. They don't count toward Length, and scope["len"] isn't set unless you set it. Use ChowEngine.Run("len") to get one.
-- import and from are keywords, so they can't be names any more.
-- return outside a function is a SyntaxError when the code is compiled.
-- A run no longer stores its result in the scope as expr_result. Use what ChowEngine.Run returns.</PackageReleaseNotes>
+- == and != on class instances, classes, functions and bound methods. They were never equal to anything, not even themselves, so "x in list" and list.remove didn't find them either.
+- == and != on ranges: two ranges that give the same values are equal.</PackageReleaseNotes>
     </PropertyGroup>
 
     <ItemGroup>

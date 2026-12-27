@@ -10,6 +10,7 @@ namespace Chow.SourceData
     class SourceRange : SourceObject
     {
         const long DefaultStep = 1;
+        const int HashCombinePrime = 397;
         const string ZeroStepError = "range() arg 3 must not be zero";
         const string ReprFormat = "range({0}, {1})";
         const string ReprWithStepFormat = "range({0}, {1}, {2})";
@@ -88,6 +89,48 @@ namespace Chow.SourceData
         public override SourceIterator GetReversedIterator()
         {
             return new SourceRangeIterator(this, isReversed: true);
+        }
+
+        /// <summary>
+        /// (CPython: <c>range_equals</c>) Whether both ranges give the same values, however they were
+        /// written: <c>range(0, 3, 2)</c> equals <c>range(0, 4, 2)</c>, and every empty range is equal.
+        /// </summary>
+        public override bool EqualsTo(SourceObject other)
+        {
+            if (ReferenceEquals(this, other))
+            {
+                return true;
+            }
+
+            if (!(other is SourceRange range) || Count != range.Count)
+            {
+                return false;
+            }
+
+            if (Count == 0UL)
+            {
+                return true;
+            }
+
+            return Start == range.Start && (Count == 1UL || Step == range.Step);
+        }
+
+        /// <inheritdoc/>
+        public override int HashCode()
+        {
+            var count = Count;
+
+            if (count == 0UL)
+            {
+                return 0;
+            }
+
+            unchecked
+            {
+                // Only what EqualsTo compares. A range of one value has no step to speak of.
+                var hashCode = count.GetHashCode() * HashCombinePrime ^ Start.GetHashCode();
+                return count == 1UL ? hashCode : hashCode * HashCombinePrime ^ Step.GetHashCode();
+            }
         }
 
         public override string ToRepresentation()

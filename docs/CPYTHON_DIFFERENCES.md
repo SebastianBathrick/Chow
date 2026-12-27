@@ -27,6 +27,8 @@ On 2026-12-27 Chow got modules and packages. The `import` row was removed, and t
 modules were added and run that day, with modules that have no file in either interpreter.
 The rows on float `//`, the last digit of a float `**`, and recursion between a script and the host
 in a Unity player were added and run that day too, the last two in Windows players built with Unity 6000.5.
+The row on range equality was removed the same day. Instances, classes and functions, which were never
+equal to themselves and had no row, were corrected with it.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N` and
 `in <module>` suffixes are left out.
 
@@ -126,7 +128,6 @@ Chow errors are shown the way the host receives them, as `ErrorName: message`. T
 | Sets holding `None` or NaN | `str(set([None, 1, 2, 9]))` | `{1, 2, None, 9}` (CPython 3.11 hashes `None` and NaN by memory address, so this can vary) | `{None, 1, 2, 9}` | By design |
 | Constant set literals with strings CPython had already interned (see below) | `str({'count', 'zork', 'plugh', 'xyzzy'})` | `{'count', 'plugh', 'xyzzy', 'zork'}` | `{'count', 'zork', 'xyzzy', 'plugh'}` | By design |
 | Range indexing, slicing and `in` | `range(5)[2]`, `2 in range(5)` | `2`, `True` | `TypeError` | Not supported |
-| Range equality | `range(3) == range(3)` | `True` | `False` (compares identity) | Bug |
 | A range holds 64-bit ints | `range(2 ** 64)` | `range(0, 18446744073709551616)` | `OverflowError: Python int too large to convert to C ssize_t` | Value model |
 | Repeating a string or list past 2**31 - 1 items, the most a .NET string or list holds | `'a' * 3000000000`, `'ab' * 9223372036854775807` | a 3 GB string when there is memory for it, `OverflowError: repeated string is too long` | `MemoryError` for both | Value model |
 | Hashing ranges, functions, classes, instances, modules and built-ins | `{range(3): 1}`, `{f: 1}`, `{P(): 1}`, `{m: 1}`, `{len: 1}`, `{int: 1}`, `{[].append: 1}` | works | `TypeError: unhashable type` | Not supported |

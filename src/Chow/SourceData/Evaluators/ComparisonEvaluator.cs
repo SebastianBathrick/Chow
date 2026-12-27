@@ -337,16 +337,22 @@ namespace Chow.SourceData
                     // Keys views compare like sets: same size and same keys, order ignored.
                     return ((SourceObject)l.ToObject()).EqualsTo((SourceObject)r.ToObject());
                 case DataType.BuiltIn:
-                    // A function or type equals only itself. A bound method equals another read of
-                    // the same method from the same object, which is a different method object.
+                case DataType.Function:
+                case DataType.Class:
+                case DataType.Instance:
+                    // A function, type, class or instance equals only itself. A bound method equals
+                    // another read of the same method from the same object, which is a different
+                    // method object.
                     return ((SourceObject)l.ToObject()).EqualsTo((SourceObject)r.ToObject());
                 case DataType.Range:
+                    // Ranges are equal when they give the same values.
+                    return ((SourceObject)l.ToObject()).EqualsTo((SourceObject)r.ToObject());
                 case DataType.Object:
                 case DataType.DictValues:
                 case DataType.Iterator:
                 case DataType.Scope:
-                    // Chow ranges/objects do not have Python structural equality yet; preserve identity behavior.
-                    // Values views, iterators and modules have no structural equality in Python either.
+                    // Host objects compare by identity. So do values views, iterators and modules,
+                    // which have no structural equality in Python either.
                     return ReferenceEquals(l.ToObject(), r.ToObject());
                 default:
                     return false;

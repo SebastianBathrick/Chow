@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Chow.Bytecode;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -8,6 +9,7 @@ namespace Chow.SourceData
     sealed class SourceFunction : SourceObject
     {
         const string RepresentationFormat = "<function {0}>";
+        const int HashCombinePrime = 397;
 
         public override DataType Type => DataType.Function;
 
@@ -62,6 +64,46 @@ namespace Chow.SourceData
         public SourceFunction Bind(SourceValue receiver)
         {
             return new SourceFunction(this, receiver);
+        }
+
+        /// <summary>
+        /// (CPython: <c>method_richcompare</c>) A function equals only itself. Each read of a method
+        /// binds it again, so two bound methods are equal when they are the same function of the same
+        /// instance.
+        /// </summary>
+        /// <remarks>
+        /// A bound method doesn't keep the function it was made from, because one is made on every
+        /// method call. Its code and enclosing scope stand in for it, and two functions that share
+        /// both do exactly the same thing.
+        /// </remarks>
+        public override bool EqualsTo(SourceObject other)
+        {
+            if (ReferenceEquals(this, other))
+            {
+                return true;
+            }
+
+            return other is SourceFunction function
+                && HasReceiver
+                && function.HasReceiver
+                && ReferenceEquals(Receiver.ToObject(), function.Receiver.ToObject())
+                && ReferenceEquals(BytecodeChunk, function.BytecodeChunk)
+                && ReferenceEquals(Enclosing, function.Enclosing);
+        }
+
+        /// <inheritdoc/>
+        public override int HashCode()
+        {
+            if (!HasReceiver)
+            {
+                return base.HashCode();
+            }
+
+            unchecked
+            {
+                return RuntimeHelpers.GetHashCode(Receiver.ToObject()) * HashCombinePrime
+                    ^ RuntimeHelpers.GetHashCode(BytecodeChunk);
+            }
         }
 
         public override SourceValue GetAttribute(SourceValue name)
