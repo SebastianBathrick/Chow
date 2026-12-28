@@ -473,3 +473,11 @@ skills-lock.json
 
 # Benchmark runs are kept private: see benchmarks/README.md
 benchmarks/results/
+
+# Unity package: Unity needs the .meta file of every file committed, which *.meta above ignores
+!unity/**/*.meta
+
+# Unity package: Chow.dll is built from src/Chow by unity/build-chow-dll.ps1
+unity/com.sebastianbathrick.chow/Runtime/Plugins/Chow.dll
+unity/com.sebastianbathrick.chow/Runtime/Plugins/Chow.pdb
+unity/com.sebastianbathrick.chow/Runtime/Plugins/Chow.xml
