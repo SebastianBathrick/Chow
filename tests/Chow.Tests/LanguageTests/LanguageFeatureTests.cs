@@ -28,11 +28,41 @@ public class LanguageFeatureTests
     [TestCaseSource(nameof(ExecuteBigIntegerCases))]
     [TestCaseSource(nameof(ExecuteFloatCases))]
     [TestCaseSource(nameof(ExecuteIndexAndRangeCases))]
+    [TestCaseSource(nameof(ExecuteAugmentedAssignmentCases))]
     public void Execute_ValidSourceCode_ReturnExpectedResult(CaseExecute caseExecute)
     {
         var returnValue = ChowEngine.Run(caseExecute.SourceCode);
 
         Assert.That(returnValue, Is.EqualTo(caseExecute.ExpectedResult));
+    }
+
+    [TestCaseSource(nameof(ColonAndBracketErrorCases))]
+    public void Compile_ColonOrBracketMissing_ThrowsPythonsErrorOnItsLine(string sourceCode, string expectedMessage)
+    {
+        var exception = Assert.Catch<CompileException>(() => ChowEngine.Compile(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo(expectedMessage));
+    }
+
+    [TestCaseSource(nameof(AugmentedAssignmentErrorCases))]
+    public void Execute_InvalidAugmentedAssignmentOrUnassignedRead_ThrowsPythonsError(
+        string sourceCode, string expectedMessage)
+    {
+        var exception = Assert.Catch<ChowException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Is.EqualTo(expectedMessage));
+    }
+
+    // An error inside an f-string reports line 1 wherever it is, so only the message is compared.
+    [TestCase("x = 1\ndef f():\n    y = f'{x}'\n    x = 2\nf()", "UnboundLocalError: cannot access local variable 'x'")]
+    [TestCase(
+        "x = 1\ndef f():\n    def g():\n        return f'{x}'\n    g()\n    x = 2\nf()",
+        "NameError: cannot access free variable 'x'")]
+    public void Execute_UnassignedReadInFString_ThrowsPythonsError(string sourceCode, string expectedStart)
+    {
+        var exception = Assert.Catch<UndefinedNameException>(() => ChowEngine.Run(sourceCode));
+
+        Assert.That(exception!.Message, Does.StartWith(expectedStart));
     }
 
     [TestCaseSource(nameof(ClassAttributeErrorCases))]
@@ -5541,6 +5571,928 @@ public class LanguageFeatureTests
         ),
 
         #endregion
+    ];
+
+    // Expected values come from CPython 3.11 run with PYTHONHASHSEED=0.
+    static readonly IReadOnlyList<CaseExecute> ExecuteAugmentedAssignmentCases =
+    [
+        #region Numbers and strings
+
+        // Each operator, on ints.
+        new(
+            """
+            x = 100
+            r = []
+            x += 7
+            r.append(x)
+            x -= 10
+            r.append(x)
+            x *= 3
+            r.append(x)
+            x //= 4
+            r.append(x)
+            x %= 50
+            r.append(x)
+            x **= 2
+            r.append(x)
+            x |= 5
+            r.append(x)
+            x &= 1023
+            r.append(x)
+            x ^= 77
+            r.append(x)
+            x /= 8
+            r.append(x)
+            str(r)
+            """,
+            new("[107, 97, 291, 72, 22, 484, 485, 485, 424, 53.0]")
+        ),
+
+        // The right side is worked out before the operator applies.
+        new(
+            """
+            x = 10
+            x -= 3 + 2
+            y = 2
+            y *= 3 + 4
+            z = True
+            z += z == True
+            str([x, y, z])
+            """,
+            new("[5, 14, 2]")
+        ),
+
+        // An int grows past 64 bits.
+        new(
+            """
+            x = 9223372036854775807
+            x += 1
+            y = x
+            y -= 1
+            x *= 2
+            str([x, y])
+            """,
+            new("[18446744073709551616, 9223372036854775807]")
+        ),
+
+        // Two bools stay a bool for the bitwise ones only.
+        new(
+            """
+            a = True
+            a &= False
+            b = True
+            b += True
+            c = False
+            c |= True
+            c ^= 1
+            str([a, b, c])
+            """,
+            new("[False, 2, 0]")
+        ),
+
+        // A new string or number, so another name for the old one keeps its value.
+        new(
+            """
+            a = 'ab'
+            b = a
+            a += 'c'
+            a *= 2
+            n = 1
+            m = n
+            n += 1
+            str([a, b, n, m])
+            """,
+            new("['abcabc', 'ab', 2, 1]")
+        ),
+
+        // In loops, where it is used most.
+        new(
+            """
+            total = 0
+            text = ''
+            for i in range(5):
+                total += i
+                text += str(i)
+            while total > 3:
+                total -= 4
+            str([total, text])
+            """,
+            new("[2, '01234']")
+        ),
+
+        #endregion
+
+        #region Changed in place
+
+        // A list is extended by any iterable, and other names for it see that.
+        new(
+            """
+            a = [1]
+            b = a
+            a += [2]
+            a += 'xy'
+            a += range(2)
+            a += {'k': 5}
+            a += {7}
+            a += iter([8])
+            a += {'q': 9}.values()
+            str([a, a is b])
+            """,
+            new("[[1, 2, 'x', 'y', 0, 1, 'k', 7, 8, 9], True]")
+        ),
+
+        // A list added to itself is doubled once.
+        new(
+            """
+            a = [1, 2]
+            a += a
+            b = a
+            b *= 2
+            b *= True
+            str([a, a is b])
+            """,
+            new("[[1, 2, 1, 2, 1, 2, 1, 2], True]")
+        ),
+
+        // Repeating by zero or less empties the list itself.
+        new(
+            """
+            a = [1, 2]
+            b = a
+            a *= 0
+            c = [3]
+            d = c
+            c *= -2
+            str([a, b, a is b, c, d])
+            """,
+            new("[[], [], True, [], []]")
+        ),
+
+        // By contrast, + makes a new list.
+        new(
+            """
+            a = [1]
+            b = a
+            a = a + [2]
+            str([a, b])
+            """,
+            new("[[1, 2], [1]]")
+        ),
+
+        // Sets, with a frozenset on the right as well.
+        new(
+            """
+            s = {1, 2, 3}
+            t = s
+            s |= {4}
+            s &= frozenset([2, 3, 4, 5])
+            s -= {3}
+            s ^= {4, 6}
+            str([s, s is t])
+            """,
+            new("[{2, 6}, True]")
+        ),
+
+        // A set with itself.
+        new(
+            """
+            a = {1, 2}
+            a |= a
+            a &= a
+            b = {1, 2}
+            b -= b
+            c = {1, 2}
+            c ^= c
+            str([a, b, c])
+            """,
+            new("[{1, 2}, set(), set()]")
+        ),
+
+        // A frozenset can't change, and a keys view makes a new set.
+        new(
+            """
+            f = frozenset([1])
+            g = f
+            f |= {2}
+            s = {1, 2}
+            t = s
+            s &= {1: 0}.keys()
+            k = {1: 0}.keys()
+            k |= {3}
+            str([f, g, s, t, k])
+            """,
+            new("[frozenset({1, 2}), frozenset({1}), {1}, {1, 2}, {1, 3}]")
+        ),
+
+        // Dicts, from a dict or from pairs.
+        new(
+            """
+            d = {'a': 1}
+            e = d
+            d |= {'b': 2, 'a': 3}
+            d |= [['c', 4], 'xy', iter([5, 6])]
+            d |= d
+            str([d, d is e])
+            """,
+            new("[{'a': 3, 'b': 2, 'c': 4, 'x': 'y', 5: 6}, True]")
+        ),
+
+        // dict() and update() take pairs too.
+        new(
+            """
+            d = dict([['a', 1], 'bc'])
+            d.update([['a', 2]])
+            d.update(iter(['de']))
+            str(d)
+            """,
+            new("{'a': 2, 'b': 'c', 'd': 'e'}")
+        ),
+
+        // A parameter names the caller's list.
+        new(
+            """
+            def grow(items):
+                items += [2]
+                return items
+            a = [1]
+            grow(a)
+            str(a)
+            """,
+            new("[1, 2]")
+        ),
+
+        #endregion
+
+        #region Items and attributes
+
+        // The object and the index are worked out once, before the right side.
+        new(
+            """
+            log = []
+            def get(name, value):
+                log.append(name)
+                return value
+            a = [10, 20]
+            get('list', a)[get('index', 1)] += get('right', 5)
+            str([a, log])
+            """,
+            new("[[10, 25], ['list', 'index', 'right']]")
+        ),
+
+        // Lists of lists, negative indexes and dict items.
+        new(
+            """
+            a = [[1, 2], [3]]
+            a[0][-1] *= 10
+            a[1] += [4]
+            d = {'n': 1, 'l': []}
+            d['n'] -= 5
+            d['l'] += 'z'
+            str([a, d])
+            """,
+            new("[[[1, 20], [3, 4]], {'n': -4, 'l': ['z']}]")
+        ),
+
+        // Attributes, in and out of a method.
+        new(
+            """
+            class Counter:
+                def __init__(self):
+                    self.n = 0
+                    self.seen = []
+                def add(self, by):
+                    self.n += by
+                    self.seen += [by]
+                    return self
+            c = Counter()
+            c.add(2).add(3).n *= 10
+            str([c.n, c.seen])
+            """,
+            new("[50, [2, 3]]")
+        ),
+
+        // Reads the class's attribute, then binds the instance's.
+        new(
+            """
+            class A:
+                n = 1
+                items = []
+            a = A()
+            a.n += 1
+            a.items += [5]
+            A.n += 10
+            str([a.n, A.n, A.items, a.items is A.items])
+            """,
+            new("[2, 11, [5], True]")
+        ),
+
+        // Any expression can hold the target.
+        new(
+            """
+            a = [5]
+            b = 1
+            [a][0][0] += 1
+            (a[0]) += 1
+            (b) += 2
+            str([a, b])
+            """,
+            new("[[7], 3]")
+        ),
+
+        #endregion
+
+        #region Variables of other scopes
+
+        // With global and nonlocal.
+        new(
+            """
+            n = 1
+            def f():
+                global n
+                n += 1
+                m = 10
+                def g():
+                    nonlocal m
+                    m += n
+                g()
+                g()
+                return m
+            str([f(), n])
+            """,
+            new("[14, 2]")
+        ),
+
+        // A function sees an outer variable's change.
+        new(
+            """
+            def f():
+                n = 1
+                def read():
+                    return n
+                n += 1
+                return read()
+            str(f())
+            """,
+            new("2")
+        ),
+
+        // Assigned on the way to the read, or in an earlier turn of the loop.
+        new(
+            """
+            def f(items):
+                for item in items:
+                    if item == 1:
+                        total = 0
+                    total += item
+                return total
+            str(f([1, 2, 3]))
+            """,
+            new("6")
+        ),
+
+        #endregion
+    ];
+
+    // The whole message and the line, from CPython 3.11.
+    static readonly IReadOnlyList<object[]> ColonAndBracketErrorCases =
+    [
+        // The line ends where the colon should be.
+        ["if x\n    y", "SyntaxError: expected ':' on line 1"],
+        ["if x == 1\ny = 2", "SyntaxError: expected ':' on line 1"],
+        ["if x", "SyntaxError: expected ':' on line 1"],
+        ["if x:\n    y\nelif z\n    y", "SyntaxError: expected ':' on line 3"],
+        ["while x\n    y", "SyntaxError: expected ':' on line 1"],
+        ["for i in x\n    y", "SyntaxError: expected ':' on line 1"],
+        ["class A\n    y = 1", "SyntaxError: expected ':' on line 1"],
+        ["if x  # comment\n    y", "SyntaxError: expected ':' on line 1"],
+
+        // Nothing but a colon can follow these, so it is asked for whatever comes next.
+        ["def f()\n    y", "SyntaxError: expected ':' on line 1"],
+        ["def f() x:\n    y", "SyntaxError: expected ':' on line 1"],
+        ["class A:\n    def m(self)\n        y", "SyntaxError: expected ':' on line 2"],
+        ["if x:\n    y\nelse\n    y", "SyntaxError: expected ':' on line 3"],
+        ["if x:\n    y\nelse z:\n    y", "SyntaxError: expected ':' on line 3"],
+        ["for i in x:\n    y\nelse z:\n    y", "SyntaxError: expected ':' on line 3"],
+
+        // Something else may be wrong with the line.
+        ["if x y:\n    z", "SyntaxError: invalid syntax on line 1"],
+        ["if x:\n    y\nelif z w:\n    y", "SyntaxError: invalid syntax on line 3"],
+        ["while x y:\n    z", "SyntaxError: invalid syntax on line 1"],
+        ["for i in x y:\n    z", "SyntaxError: invalid syntax on line 1"],
+        ["class A x:\n    y = 1", "SyntaxError: invalid syntax on line 1"],
+        ["if (x\n) y\n    z", "SyntaxError: invalid syntax on line 2"],
+
+        // In a dict, on the line of the key.
+        ["{1: 2, 3}", "SyntaxError: ':' expected after dictionary key on line 1"],
+        ["{1: 2, 3 4: 5}", "SyntaxError: ':' expected after dictionary key on line 1"],
+        ["{\n1: 2,\n3,\n4: 5}", "SyntaxError: ':' expected after dictionary key on line 3"],
+        ["{1: 2,\n3\n}", "SyntaxError: ':' expected after dictionary key on line 2"],
+
+        // The bracket's own line, and the innermost bracket.
+        ["x = 1\ny = [1, 2\nz = 3\nw = 4", "SyntaxError: '[' was never closed on line 2"],
+        ["x = 1\nprint('a'\nz = 3\n\n\nw = 4", "SyntaxError: '(' was never closed on line 2"],
+        ["d = {'a': 1\nz = 3", "SyntaxError: '{' was never closed on line 1"],
+        ["x = [1,\n  2,\n  (3\nz = 1", "SyntaxError: '(' was never closed on line 3"],
+        ["y = ((1)\nz", "SyntaxError: '(' was never closed on line 1"],
+        ["if x:\n    y = [1\nz = 2", "SyntaxError: '[' was never closed on line 2"],
+        ["def f(a\n    return a", "SyntaxError: '(' was never closed on line 1"],
+        ["y = [1, 2", "SyntaxError: '[' was never closed on line 1"],
+        ["y = [1\n# comment\n\n", "SyntaxError: '[' was never closed on line 1"],
+        ["d = {'a': [1, 2]\ndef f():\n    return {}\n", "SyntaxError: '{' was never closed on line 1"],
+
+        // A bracket closed by the wrong one, or with nothing to close.
+        ["f(a, [1, 2)", "SyntaxError: closing parenthesis ')' does not match opening parenthesis '[' on line 1"],
+        ["f(a,\n  [1,\n   2)", "SyntaxError: closing parenthesis ')' does not match opening parenthesis '[' on line 2 on line 3"],
+        ["y = (\n\n]", "SyntaxError: closing parenthesis ']' does not match opening parenthesis '(' on line 1 on line 3"],
+        ["x = 1\ny = 2]\nz = 3", "SyntaxError: unmatched ']' on line 2"],
+        ["if x)\n    y", "SyntaxError: unmatched ')' on line 1"],
+        ["}", "SyntaxError: unmatched '}' on line 1"],
+    ];
+
+    // The whole message, from CPython 3.11.
+    static readonly IReadOnlyList<object[]> AugmentedAssignmentErrorCases =
+    [
+        // Named after the operator, with its '='.
+        [
+            """
+            x = 1
+            x += 'a'
+            """,
+            "TypeError: unsupported operand type(s) for +=: 'int' and 'str' on line 2"
+        ],
+        [
+            """
+            x = 'a'
+            x -= 1
+            """,
+            "TypeError: unsupported operand type(s) for -=: 'str' and 'int' on line 2"
+        ],
+        [
+            """
+            x = [1]
+            x -= [1]
+            """,
+            "TypeError: unsupported operand type(s) for -=: 'list' and 'list' on line 2"
+        ],
+        [
+            """
+            x = None
+            x *= 2
+            """,
+            "TypeError: unsupported operand type(s) for *=: 'NoneType' and 'int' on line 2"
+        ],
+        [
+            """
+            x = {1: 2}
+            x /= 2
+            """,
+            "TypeError: unsupported operand type(s) for /=: 'dict' and 'int' on line 2"
+        ],
+        [
+            """
+            x = 'a'
+            x //= 2
+            """,
+            "TypeError: unsupported operand type(s) for //=: 'str' and 'int' on line 2"
+        ],
+        [
+            """
+            x = None
+            x %= 2
+            """,
+            "TypeError: unsupported operand type(s) for %=: 'NoneType' and 'int' on line 2"
+        ],
+        [
+            """
+            x = 'a'
+            x **= 2
+            """,
+            "TypeError: unsupported operand type(s) for **=: 'str' and 'int' on line 2"
+        ],
+        [
+            """
+            x = {1}
+            x |= [2]
+            """,
+            "TypeError: unsupported operand type(s) for |=: 'set' and 'list' on line 2"
+        ],
+        [
+            """
+            x = {1}
+            x &= 1
+            """,
+            "TypeError: unsupported operand type(s) for &=: 'set' and 'int' on line 2"
+        ],
+        [
+            """
+            x = 1.5
+            x ^= 1
+            """,
+            "TypeError: unsupported operand type(s) for ^=: 'float' and 'int' on line 2"
+        ],
+        [
+            """
+            class A:
+                pass
+            a = A()
+            a.b = A()
+            a.b += 1
+            """,
+            "TypeError: unsupported operand type(s) for +=: 'A' and 'int' on line 5"
+        ],
+
+        // A change in place says what is wrong with the right side.
+        [
+            """
+            x = [1]
+            x += 1
+            """,
+            "TypeError: 'int' object is not iterable on line 2"
+        ],
+        [
+            """
+            x = [1]
+            x += None
+            """,
+            "TypeError: 'NoneType' object is not iterable on line 2"
+        ],
+        [
+            """
+            x = {}
+            x |= 5
+            """,
+            "TypeError: 'int' object is not iterable on line 2"
+        ],
+        [
+            """
+            x = {}
+            x |= [1]
+            """,
+            "TypeError: cannot convert dictionary update sequence element #0 to a sequence on line 2"
+        ],
+        [
+            """
+            x = {}
+            x |= [['a', 1], 'abc']
+            """,
+            "ValueError: dictionary update sequence element #1 has length 3; 2 is required on line 2"
+        ],
+        [
+            """
+            x = {}
+            x |= [[[], 1]]
+            """,
+            "TypeError: unhashable type: 'list' on line 2"
+        ],
+        ["dict([['a']])", "ValueError: dictionary update sequence element #0 has length 1; 2 is required on line 1"],
+        ["{}.update(5)", "TypeError: 'int' object is not iterable on line 1"],
+        [
+            """
+            x = [1]
+            x *= 2 ** 64
+            """,
+            "OverflowError: cannot fit 'int' into an index-sized integer on line 2"
+        ],
+
+        // The target has to exist.
+        ["x += 1", "NameError: name 'x' is not defined on line 1"],
+        [
+            """
+            a = [1]
+            a[1] += 1
+            """,
+            "IndexError: list index out of range on line 2"
+        ],
+        [
+            """
+            d = {}
+            d['k'] += 1
+            """,
+            "KeyError: 'k' on line 2"
+        ],
+        [
+            """
+            class A:
+                pass
+            A().x += 1
+            """,
+            "AttributeError: 'A' object has no attribute 'x' on line 3"
+        ],
+        [
+            """
+            n = 5
+            n[0] += 1
+            """,
+            "TypeError: 'int' object is not subscriptable on line 2"
+        ],
+
+        // A variable that the function assigns is its own from the start.
+        [
+            """
+            x = 1
+            def f():
+                x += 1
+            f()
+            """,
+            "UnboundLocalError: cannot access local variable 'x' where it is not associated with a value on line 3"
+        ],
+        [
+            """
+            x = 1
+            def f():
+                y = x
+                x = 2
+            f()
+            """,
+            "UnboundLocalError: cannot access local variable 'x' where it is not associated with a value on line 3"
+        ],
+        [
+            """
+            def f():
+                n = len([1])
+                len = 2
+            f()
+            """,
+            "UnboundLocalError: cannot access local variable 'len' where it is not associated with a value on line 2"
+        ],
+        [
+            """
+            i = 1
+            def f():
+                for i in []:
+                    pass
+                return i
+            f()
+            """,
+            "UnboundLocalError: cannot access local variable 'i' where it is not associated with a value on line 5"
+        ],
+        [
+            """
+            g = 1
+            def f():
+                if False:
+                    def g():
+                        pass
+                return g
+            f()
+            """,
+            "UnboundLocalError: cannot access local variable 'g' where it is not associated with a value on line 6"
+        ],
+        [
+            """
+            x = 1
+            def f():
+                if False:
+                    import x
+                return x
+            f()
+            """,
+            "UnboundLocalError: cannot access local variable 'x' where it is not associated with a value on line 5"
+        ],
+        [
+            """
+            x = 1
+            def f():
+                v0 = 0
+                v1 = 1
+                v2 = 2
+                v3 = 3
+                v4 = 4
+                v5 = 5
+                v6 = 6
+                v7 = 7
+                v8 = 8
+                v9 = 9
+                v10 = 10
+                v11 = 11
+                v12 = 12
+                v13 = 13
+                v14 = 14
+                v15 = 15
+                v16 = 16
+                v17 = 17
+                v18 = 18
+                v19 = 19
+                v20 = 20
+                v21 = 21
+                v22 = 22
+                v23 = 23
+                v24 = 24
+                v25 = 25
+                v26 = 26
+                v27 = 27
+                v28 = 28
+                v29 = 29
+                v30 = 30
+                v31 = 31
+                v32 = 32
+                v33 = 33
+                v34 = 34
+                v35 = 35
+                v36 = 36
+                v37 = 37
+                v38 = 38
+                v39 = 39
+                v40 = 40
+                v41 = 41
+                v42 = 42
+                v43 = 43
+                v44 = 44
+                v45 = 45
+                v46 = 46
+                v47 = 47
+                v48 = 48
+                v49 = 49
+                v50 = 50
+                v51 = 51
+                v52 = 52
+                v53 = 53
+                v54 = 54
+                v55 = 55
+                v56 = 56
+                v57 = 57
+                v58 = 58
+                v59 = 59
+                v60 = 60
+                v61 = 61
+                v62 = 62
+                v63 = 63
+                v64 = 64
+                x += 1
+            f()
+            """,
+            "UnboundLocalError: cannot access local variable 'x' where it is not associated with a value on line 68"
+        ],
+
+        // The same for a variable of an enclosing function.
+        [
+            """
+            x = 1
+            def f():
+                def g():
+                    return x
+                g()
+                x = 2
+            f()
+            """,
+            "NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope on line 4"
+        ],
+        [
+            """
+            x = 1
+            def f():
+                x = 2
+                def g():
+                    def h():
+                        return x
+                    h()
+                    x = 3
+                g()
+            f()
+            """,
+            "NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope on line 6"
+        ],
+        [
+            """
+            def f():
+                def g():
+                    nonlocal x
+                    x += 1
+                g()
+                x = 2
+            f()
+            """,
+            "NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope on line 4"
+        ],
+        [
+            """
+            def f():
+                def g():
+                    return len([])
+                g()
+                len = 2
+            f()
+            """,
+            "NameError: cannot access free variable 'len' where it is not associated with a value in enclosing scope on line 3"
+        ],
+        [
+            """
+            x = 1
+            def f():
+                class A:
+                    def m(self):
+                        return x
+                A().m()
+                x = 2
+            f()
+            """,
+            "NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope on line 5"
+        ],
+        [
+            """
+            x = 1
+            def f():
+                v0 = 0
+                v1 = 1
+                v2 = 2
+                v3 = 3
+                v4 = 4
+                v5 = 5
+                v6 = 6
+                v7 = 7
+                v8 = 8
+                v9 = 9
+                v10 = 10
+                v11 = 11
+                v12 = 12
+                v13 = 13
+                v14 = 14
+                v15 = 15
+                v16 = 16
+                v17 = 17
+                v18 = 18
+                v19 = 19
+                v20 = 20
+                v21 = 21
+                v22 = 22
+                v23 = 23
+                v24 = 24
+                v25 = 25
+                v26 = 26
+                v27 = 27
+                v28 = 28
+                v29 = 29
+                v30 = 30
+                v31 = 31
+                v32 = 32
+                v33 = 33
+                v34 = 34
+                v35 = 35
+                v36 = 36
+                v37 = 37
+                v38 = 38
+                v39 = 39
+                v40 = 40
+                v41 = 41
+                v42 = 42
+                v43 = 43
+                v44 = 44
+                v45 = 45
+                v46 = 46
+                v47 = 47
+                v48 = 48
+                v49 = 49
+                v50 = 50
+                v51 = 51
+                v52 = 52
+                v53 = 53
+                v54 = 54
+                v55 = 55
+                v56 = 56
+                v57 = 57
+                v58 = 58
+                v59 = 59
+                v60 = 60
+                v61 = 61
+                v62 = 62
+                v63 = 63
+                v64 = 64
+                def g():
+                    return x
+                g()
+                x = 2
+            f()
+            """,
+            "NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope on line 69"
+        ],
+
+        // Only a variable, an item or an attribute can be the target.
+        ["1 += 1", "SyntaxError: 'literal' is an illegal expression for augmented assignment on line 1"],
+        ["2.5 += 1", "SyntaxError: 'literal' is an illegal expression for augmented assignment on line 1"],
+        ["'s' += 1", "SyntaxError: 'literal' is an illegal expression for augmented assignment on line 1"],
+        ["True += 1", "SyntaxError: 'True' is an illegal expression for augmented assignment on line 1"],
+        ["None += 1", "SyntaxError: 'None' is an illegal expression for augmented assignment on line 1"],
+        ["[a] += 1", "SyntaxError: 'list' is an illegal expression for augmented assignment on line 1"],
+        ["{1: 2} += 1", "SyntaxError: 'dict literal' is an illegal expression for augmented assignment on line 1"],
+        ["{1} += 1", "SyntaxError: 'set display' is an illegal expression for augmented assignment on line 1"],
+        ["f() += 1", "SyntaxError: 'function call' is an illegal expression for augmented assignment on line 1"],
+        ["a.b() += 1", "SyntaxError: 'function call' is an illegal expression for augmented assignment on line 1"],
+        ["a + 1 += 1", "SyntaxError: 'expression' is an illegal expression for augmented assignment on line 1"],
+        ["-a += 1", "SyntaxError: 'expression' is an illegal expression for augmented assignment on line 1"],
+        ["not a += 1", "SyntaxError: 'expression' is an illegal expression for augmented assignment on line 1"],
+        ["a and b += 1", "SyntaxError: 'expression' is an illegal expression for augmented assignment on line 1"],
+        ["a < 1 += 1", "SyntaxError: 'comparison' is an illegal expression for augmented assignment on line 1"],
+        ["a in b += 1", "SyntaxError: 'comparison' is an illegal expression for augmented assignment on line 1"],
+        ["f'{a}' += 1", "SyntaxError: 'f-string expression' is an illegal expression for augmented assignment on line 1"],
+
+        [
+            """
+            def f():
+                x += 1
+                global x
+            """,
+            "SyntaxError: name 'x' is assigned to before global declaration on line 3"
+        ],
     ];
 
     // Expected values come from CPython 3.11 run with PYTHONHASHSEED=0.

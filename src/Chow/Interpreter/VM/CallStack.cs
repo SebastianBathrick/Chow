@@ -231,8 +231,7 @@ namespace Chow.Interpreter.VM
         /// <summary>
         /// Reads <paramref name="name"/> from the nearest enclosing function scope that defines
         /// it. The module scope is excluded from the walk. Throws <see cref="UndefinedNameException"/>
-        /// if no such scope exists, which happens when the enclosing function has not bound the name
-        /// yet.
+        /// if the function that the name belongs to has not bound it yet.
         /// </summary>
         public SourceValue GetNonlocal(string name)
         {
@@ -243,9 +242,16 @@ namespace Chow.Interpreter.VM
                 {
                     return value;
                 }
+
+                // Not assigned yet. A function further out may have a variable of the same name, but
+                // it isn't the one meant.
+                if (s.HasSlotFor(name))
+                {
+                    break;
+                }
             }
 
-            throw new UndefinedNameException(name, NoLineNumber);
+            throw UndefinedNameException.ForFreeVariable(name, NoLineNumber);
         }
 
         // Walks up from CurrFrame.Scope, stopping before the module scope (the one with no parent),

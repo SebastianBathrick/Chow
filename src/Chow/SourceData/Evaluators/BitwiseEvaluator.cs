@@ -149,10 +149,7 @@ namespace Chow.SourceData
 
         static DataTypeException UnsupportedBinary(ref SourceValue l, ref SourceValue r, Operator op)
         {
-            // Message shape mirrors Python's TypeError wording and type names.
-            return new DataTypeException(
-                $"unsupported operand type(s) for {OperatorStrings.ToSource(op)}: "
-                + $"'{DataTypeNames.GetTypeName(l)}' and '{DataTypeNames.GetTypeName(r)}'");
+            return DataTypeException.ForOperands(ref l, ref r, op);
         }
     }
 }

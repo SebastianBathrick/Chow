@@ -609,9 +609,10 @@ namespace Chow.SourceData
         // Every other pairing goes to the evaluator, and so does a pair of ints whose result
         // doesn't fit in 64 bits: the evaluator works that one out again as a bigger int. Each of
         // these branches must give exactly what its evaluator gives for the same operands;
-        // OperatorFastPathTests checks that they do.
+        // OperatorFastPathTests checks that they do. Add and Subtract also answer `+=` and `-=`, which
+        // only differ for the operands that go to an evaluator.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static SourceValue Add(SourceValue r, SourceValue l)
+        public static SourceValue Add(SourceValue r, SourceValue l, bool isInPlace = false)
         {
             if (l.DataType == DataType.Long && r.DataType == DataType.Long)
             {
@@ -628,11 +629,13 @@ namespace Chow.SourceData
                 return new SourceValue(l._dbl + r._dbl);
             }
 
-            return ArithmeticEvaluator.Add(ref r, ref l);
+            return isInPlace
+                ? InPlaceEvaluator.Evaluate(Operator.Add, ref r, ref l)
+                : ArithmeticEvaluator.Add(ref r, ref l);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static SourceValue Subtract(SourceValue r, SourceValue l)
+        public static SourceValue Subtract(SourceValue r, SourceValue l, bool isInPlace = false)
         {
             if (l.DataType == DataType.Long && r.DataType == DataType.Long)
             {
@@ -649,7 +652,9 @@ namespace Chow.SourceData
                 return new SourceValue(l._dbl - r._dbl);
             }
 
-            return ArithmeticEvaluator.Subtract(ref r, ref l);
+            return isInPlace
+                ? InPlaceEvaluator.Evaluate(Operator.Subtract, ref r, ref l)
+                : ArithmeticEvaluator.Subtract(ref r, ref l);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

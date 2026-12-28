@@ -203,6 +203,18 @@ namespace Chow.SourceData
             }
         }
 
+        /// <summary>
+        /// (CPython: <c>list_inplace_repeat</c>) <c>list *= count</c>, which repeats the list itself.
+        /// </summary>
+        public static void RepeatListInPlace(ref SourceValue r, ref SourceValue l)
+        {
+            // Only for its error when the count isn't an int.
+            GetConversionDataType(MultiplicationConversionMap, ref l, ref r, Operator.Multiply);
+
+            var list = (SourceList)l.ToObject();
+            list.RepeatInPlace(ToRepeatCount(ref r, list.Length));
+        }
+
         public static SourceValue Divide(ref SourceValue r, ref SourceValue l)
         {
             // Python: `/` always yields float (e.g. 9 / 3 → 3.0), even for int operands.
@@ -481,10 +493,7 @@ namespace Chow.SourceData
 
         static DataTypeException UnsupportedBinary(ref SourceValue l, ref SourceValue r, Operator op)
         {
-            // Message shape mirrors Python's TypeError wording and type names.
-            return new DataTypeException(
-                $"unsupported operand type(s) for {OperatorStrings.ToSource(op)}: "
-                + $"'{DataTypeNames.GetTypeName(l)}' and '{DataTypeNames.GetTypeName(r)}'");
+            return DataTypeException.ForOperands(ref l, ref r, op);
         }
 
         static DataTypeException UnsupportedUnary(ref SourceValue operand, Operator op)

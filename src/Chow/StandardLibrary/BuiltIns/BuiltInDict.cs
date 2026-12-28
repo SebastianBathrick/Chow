@@ -4,7 +4,7 @@ using Chow.SourceData;
 
 namespace Chow.StandardLibrary.BuiltIns
 {
-    /// <summary>Python's <c>dict()</c>, which here copies another dict or makes an empty one.</summary>
+    /// <summary>Python's <c>dict()</c>: a new dict, empty or filled from a dict or from pairs.</summary>
     sealed class BuiltInDict : SourceBuiltInType
     {
         const string Name = "dict";
@@ -21,15 +21,9 @@ namespace Chow.StandardLibrary.BuiltIns
                 return new SourceValue(result);
             }
 
-            if (args[0].DataType != DataType.Dict)
-            {
-                // Python: TypeError. Chow has no kwargs/mapping protocol yet, so only dict copy is supported.
-                throw new DataTypeException($"'{DataTypeNames.GetTypeName(args[0])}' object is not iterable");
-            }
-
             // CPython's dict_update_arg: a merge into the new dict, not PyDict_Copy, which lays the
             // table out differently.
-            result.MergeFrom((SourceDict)args[0].ToObject());
+            result.UpdateWith(args[0]);
 
             return new SourceValue(result);
         }

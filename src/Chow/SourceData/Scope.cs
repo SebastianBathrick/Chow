@@ -215,6 +215,15 @@ namespace Chow.SourceData
             return ref _slots[slot];
         }
 
+        /// <summary>
+        /// Whether <paramref name="name"/> is a local of the function this scope is for, assigned or
+        /// not. Always false for a scope without slots, which only knows the names bound in it.
+        /// </summary>
+        public bool HasSlotFor(string name)
+        {
+            return _slotTable != null && _slotTable.TryGetSlot(name, out _);
+        }
+
         /// <summary>Binds the local in <paramref name="slot"/> to <paramref name="value"/>.</summary>
         public void AssignSlotValue(int slot, ref SourceValue value)
         {

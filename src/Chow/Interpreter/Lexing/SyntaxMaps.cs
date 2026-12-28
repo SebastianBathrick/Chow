@@ -132,5 +132,49 @@ namespace Chow.Interpreter.Lexing
                     throw new UnreachableException(nameof(ToBinaryOperator));
             }
         }
+
+        /// <summary>
+        /// Gives the operator that an augmented assignment such as <c>+=</c> applies.
+        /// </summary>
+        /// <returns>False if <paramref name="type"/> isn't an augmented assignment.</returns>
+        public static bool TryGetAugmentedOperator(TokenType type, out Operator op)
+        {
+            switch (type)
+            {
+                case TokenType.SymbolPlusAssign:
+                    op = Operator.Add;
+                    return true;
+                case TokenType.SymbolMinusAssign:
+                    op = Operator.Subtract;
+                    return true;
+                case TokenType.SymbolMultiplyAssign:
+                    op = Operator.Multiply;
+                    return true;
+                case TokenType.SymbolExponentAssign:
+                    op = Operator.Exponentiate;
+                    return true;
+                case TokenType.SymbolDivideAssign:
+                    op = Operator.Divide;
+                    return true;
+                case TokenType.SymbolFloorDivideAssign:
+                    op = Operator.FloorDivide;
+                    return true;
+                case TokenType.SymbolPercentAssign:
+                    op = Operator.Modulus;
+                    return true;
+                case TokenType.SymbolPipeAssign:
+                    op = Operator.BinaryOr;
+                    return true;
+                case TokenType.SymbolAmpersandAssign:
+                    op = Operator.BinaryAnd;
+                    return true;
+                case TokenType.SymbolCaretAssign:
+                    op = Operator.BinaryXor;
+                    return true;
+                default:
+                    op = default;
+                    return false;
+            }
+        }
     }
 }

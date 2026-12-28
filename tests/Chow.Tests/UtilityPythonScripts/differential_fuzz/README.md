@@ -4,7 +4,8 @@ Chow reproduces CPython 3.11's dict and set internals, so iteration order, which
 equal ones survives, and when a mutation during iteration raises, all match CPython exactly. Its
 ints grow to any size as CPython's do, and are held in two different ways either side of 64 bits.
 It works out a float's text, `float()` of a string and `round()` itself, so that they match
-CPython on every runtime. Its imports load, bind and fail as CPython's do.
+CPython on every runtime. Its imports load, bind and fail as CPython's do, and
+`+=` changes a list, set or dict in place where CPython's does.
 Unit tests check chosen cases. These scripts check random ones: they generate thousands of
 programs, run each through CPython and through Chow, and compare the results.
 
@@ -48,6 +49,7 @@ Useful options:
 | `ints` | Ints near the 64-bit edge and far past it: `+ - * // % **`, `& \| ^`, comparison with ints and floats, `/` and `float()` rounding, `int()` and `str()`, `round()`, ints as dict keys and set members (CPython hashes them modulo 2**61 - 1), constant folding in set displays, slices, and the `OverflowError`, `IndexError` and `ValueError` an int too large for its use raises |
 | `floats` | A float's text in `str()`, lists and f-strings; `float()` of decimal text of any length, of text exactly halfway between two floats, and of the names for infinity and NaN; `round()` to a number of digits, with ties; an int beside a float above 2**53 in comparison and `/`; list indexes, slice bounds, `insert` and `pop` positions past 32 bits; ranges of up to 2**64 values in `len()`, `iter()` and `reversed()`; bools as indexes, digit counts and `range()` arguments; the errors each of these raises |
 | `modules` | Programs of several modules and packages: every form of `import`, in and out of functions; modules that import each other in circles; importing again after a module failed; what each error says; attributes, identity and names of modules |
+| `augmented` | `+=` and the other nine on variables, items and attributes, at module level and in functions, with `global`, `nonlocal` and more than 64 locals; which values change in place; targets worked out once; the errors for values an operator doesn't take; variables and enclosing variables read before they are assigned |
 | `set-literals-startup` | **Not gated.** Set displays with longer names CPython interns at startup, which Chow can't know about. Reports its match rate (about 97%); see `CPYTHON_DIFFERENCES.md` |
 
 ## Results

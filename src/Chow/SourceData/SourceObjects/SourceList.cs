@@ -313,6 +313,57 @@ namespace Chow.SourceData
         }
 
         /// <summary>
+        /// (CPython: <c>list_extend</c>) Adds every value of an iterable to the end, as
+        /// <c>list += iterable</c> does.
+        /// </summary>
+        public void ExtendWith(SourceValue iterable)
+        {
+            if (iterable.DataType == DataType.List)
+            {
+                // Safe for the list itself, which is doubled.
+                _elements.AddRange(((SourceList)iterable.ToObject())._elements);
+                return;
+            }
+
+            var iterator = IteratorFactory.GetIterator(iterable);
+
+            while (iterator.TryMoveNext(out var current))
+            {
+                _elements.Add(current);
+            }
+        }
+
+        /// <summary>
+        /// (CPython: <c>list_inplace_repeat</c>) Repeats the list's values <paramref name="n"/> times,
+        /// as <c>list *= n</c> does. The list is emptied when that is zero or less.
+        /// </summary>
+        public void RepeatInPlace(int n)
+        {
+            if (n <= 0)
+            {
+                _elements.Clear();
+                return;
+            }
+
+            var count = _elements.Count;
+
+            try
+            {
+                // Sized up front, so a list too large to allocate is left as it was.
+                _elements.Capacity = Math.Max(_elements.Capacity, count * n);
+            }
+            catch (OutOfMemoryException)
+            {
+                throw new MemoryException();
+            }
+
+            for (var i = count; i < count * n; i++)
+            {
+                _elements.Add(_elements[i - count]);
+            }
+        }
+
+        /// <summary>
         /// A new list holding <paramref name="a"/>'s items <paramref name="n"/> times over. The
         /// caller checks that the result's length fits in an int.
         /// </summary>

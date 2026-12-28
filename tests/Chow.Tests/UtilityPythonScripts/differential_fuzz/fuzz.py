@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+import gen_augmented
 import gen_dict_layouts
 import gen_dicts
 import gen_floats
@@ -59,6 +60,8 @@ SUITES = [
           gen_floats.programs),
     Suite("modules", "import forms, packages, circular imports, and importing again after a module failed",
           gen_modules.programs),
+    Suite("augmented", "+= and the other nine on variables, items and attributes; variables read before they are assigned",
+          gen_augmented.programs),
     Suite("set-literals-startup", "set displays with names CPython interns at startup (known gap)",
           lambda count, seed: gen_set_literals.programs(count, seed, "startup"), gated=False, checks_words=True),
 ]

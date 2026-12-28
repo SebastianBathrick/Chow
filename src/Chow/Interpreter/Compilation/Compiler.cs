@@ -12,6 +12,7 @@ namespace Chow.Interpreter.Compilation
     sealed class Compiler
     {
         const string ReturnOutsideFunction = "'return' outside function";
+        const string SliceAssignmentError = "slice assignment is not supported";
 
         // The chunk being built. It becomes a BytecodeChunk only once this compiler has finished.
         readonly BytecodeChunkBuilder _bytecodeChunk;
@@ -23,6 +24,13 @@ namespace Chow.Interpreter.Compilation
 
         // The slots of the function being compiled. Null when its variables are kept by name.
         readonly LocalSlotTable _localSlots;
+
+        // The names local to a function that has too many for slots, and null for any other code.
+        readonly HashSet<string> _unslottedLocals;
+
+        // The names local to the functions around this one, or null if there are none. A function that
+        // reads one never looks past them, whether or not it has been assigned yet.
+        readonly HashSet<string> _enclosingLocals;
 
         List<int> _pendingEndJumps;
 
@@ -38,13 +46,17 @@ namespace Chow.Interpreter.Compilation
 
         /// <param name="root">The module to compile.</param>
         /// <param name="programNames">Every identifier in the program; see <see cref="ConstantSetCache"/>.</param>
-        public Compiler(Node root, HashSet<string> programNames) : this(root, new ConstantSetCache(programNames))
+        public Compiler(Node root, HashSet<string> programNames)
+            : this(root, new ConstantSetCache(programNames), null)
         {
         }
 
-        Compiler(Node root, ConstantSetCache constantSets)
+        Compiler(Node root, ConstantSetCache constantSets, HashSet<string> enclosingLocals)
         {
+            _enclosingLocals = enclosingLocals;
             _localSlots = CreateLocalSlots(root);
+            _unslottedLocals = root is FunctionNode function && _localSlots == null
+                ? new HashSet<string>(function.LocalNames) : null;
             _bytecodeChunk = new BytecodeChunkBuilder(_localSlots);
             _root = root;
             _constantSets = constantSets;
@@ -178,6 +190,9 @@ namespace Chow.Interpreter.Compilation
                 case SubscriptAssignNode subscriptAccessNode:
                     CompileSubscriptAssign(subscriptAccessNode);
                     break;
+                case AugmentedAssignNode augmentedNode:
+                    CompileAugmentedAssign(augmentedNode);
+                    break;
                 case AttributeAccessNode attributeAccessNode:
                     CompileAttributeAccess(attributeAccessNode);
                     break;
@@ -220,7 +235,7 @@ namespace Chow.Interpreter.Compilation
 
         void CompileFunctionDeclaration(FunctionNode funcNode)
         {
-            var funcCompiler = new Compiler(funcNode, _constantSets);
+            var funcCompiler = new Compiler(funcNode, _constantSets, CollectEnclosingLocals());
             var funcChunk = funcCompiler.CompileFunctionBody();
 
             var def = new FunctionDefinition(funcChunk, funcNode.Name, funcNode.Params.Count);
@@ -250,10 +265,13 @@ namespace Chow.Interpreter.Compilation
             var methodDefs = new FunctionDefinition[classNode.Methods.Count];
             var classVarNames = new string[classNode.ClassVariables.Count];
 
+            var enclosingLocals = CollectEnclosingLocals();
+
             for (var i = 0; i < classNode.Methods.Count; i++)
             {
                 var methodNode = classNode.Methods[i];
-                var methodChunk = new Compiler(methodNode, _constantSets).CompileFunctionBody();
+                var methodChunk = new Compiler(methodNode, _constantSets, enclosingLocals)
+                    .CompileFunctionBody();
 
                 methodDefs[i] = new FunctionDefinition(methodChunk, methodNode.Name, methodNode.Params.Count);
             }
@@ -792,7 +810,7 @@ namespace Chow.Interpreter.Compilation
         {
             if (node.Index is SubscriptSliceNode)
             {
-                throw SyntaxException.FromMessage("slice assignment is not supported", node.LineNumber);
+                throw SyntaxException.FromMessage(SliceAssignmentError, node.LineNumber);
             }
 
             CompileTargetNode(node.Target);
@@ -811,6 +829,68 @@ namespace Chow.Interpreter.Compilation
             _bytecodeChunk.Add(OperationCode.AssignAttribute, node.LineNumber, varNameIdx);
         }
 
+        // The object and index of a target are evaluated once and duplicated, so that
+        // `a[f()] += 1` calls f once. The target is read before the right side is evaluated.
+        void CompileAugmentedAssign(AugmentedAssignNode node)
+        {
+            var line = node.LineNumber;
+
+            switch (node.Target)
+            {
+                case NameNode nameNode:
+                    AddVariableRead(nameNode.Name, nameNode.Resolution, line);
+                    AddInPlaceOperation(node);
+                    AddVariableAssign(nameNode.Name, nameNode.Resolution, line);
+                    break;
+
+                case AttributeAccessNode attributeNode:
+                    CompileTargetNode(attributeNode.Target);
+                    var nameIdx = _bytecodeChunk.RegisterVariableName(attributeNode.Name);
+
+                    _bytecodeChunk.Add(OperationCode.Duplicate, line, 1);
+                    _bytecodeChunk.Add(OperationCode.PushAttributeValue, line, nameIdx);
+                    AddInPlaceOperation(node);
+                    _bytecodeChunk.Add(OperationCode.AssignAttribute, line, nameIdx);
+                    break;
+
+                case SubscriptNode subscriptNode:
+                    if (subscriptNode.Index is SubscriptSliceNode)
+                    {
+                        throw SyntaxException.FromMessage(SliceAssignmentError, line);
+                    }
+
+                    CompileTargetNode(subscriptNode.Target);
+                    CompileTargetNode(subscriptNode.Index);
+
+                    _bytecodeChunk.Add(OperationCode.Duplicate, line, 2);
+                    _bytecodeChunk.Add(OperationCode.PushSubscriptValue, line);
+                    AddInPlaceOperation(node);
+                    _bytecodeChunk.Add(OperationCode.AssignSubscript, line);
+                    break;
+
+                default:
+                    throw new UnreachableException(nameof(CompileAugmentedAssign));
+            }
+        }
+
+        void AddInPlaceOperation(AugmentedAssignNode node)
+        {
+            CompileTargetNode(node.Expression);
+
+            switch (node.Operator)
+            {
+                case Operator.Add:
+                    _bytecodeChunk.Add(OperationCode.InPlaceAdd, node.LineNumber);
+                    break;
+                case Operator.Subtract:
+                    _bytecodeChunk.Add(OperationCode.InPlaceSubtract, node.LineNumber);
+                    break;
+                default:
+                    _bytecodeChunk.Add(OperationCode.InPlaceOperation, node.LineNumber, (int)node.Operator);
+                    break;
+            }
+        }
+
         #endregion
 
         #region Helper Methods
@@ -821,6 +901,25 @@ namespace Chow.Interpreter.Compilation
             return root is FunctionNode funcNode && funcNode.LocalNames.Count <= LocalSlotTable.MaxSlots
                 ? new LocalSlotTable(funcNode.LocalNames)
                 : null;
+        }
+
+        // The locals that a function declared in this code can read: this function's, and those of the
+        // functions around it. Null for a module, whose names are looked up at run time.
+        HashSet<string> CollectEnclosingLocals()
+        {
+            if (!(_root is FunctionNode funcNode))
+            {
+                return null;
+            }
+
+            var names = new HashSet<string>(funcNode.LocalNames);
+
+            if (_enclosingLocals != null)
+            {
+                names.UnionWith(_enclosingLocals);
+            }
+
+            return names;
         }
 
         // Emits the instruction that pops a value into the variable called `name`.
@@ -844,6 +943,21 @@ namespace Chow.Interpreter.Compilation
             {
                 _bytecodeChunk.Add(OperationCode.PushLocalSlotValue, line, slot);
                 return;
+            }
+
+            if (resolution == ScopeType.Local && _unslottedLocals != null && _unslottedLocals.Contains(name))
+            {
+                _bytecodeChunk.Add(
+                    OperationCode.PushLocalValue,
+                    line,
+                    _bytecodeChunk.RegisterVariableName(name));
+
+                return;
+            }
+
+            if (resolution == ScopeType.Local && _enclosingLocals != null && _enclosingLocals.Contains(name))
+            {
+                resolution = ScopeType.NonLocal;
             }
 
             // Most likely the built-in, so the instruction carries its index. A variable of that name

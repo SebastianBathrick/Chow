@@ -86,6 +86,36 @@ namespace Chow.Tokens
         /// <summary>Caret operator: bitwise xor, and set symmetric difference: <c>^</c>.</summary>
         SymbolCaret,
 
+        /// <summary>Augmented assignment operator: <c>+=</c>.</summary>
+        SymbolPlusAssign,
+
+        /// <summary>Augmented assignment operator: <c>-=</c>.</summary>
+        SymbolMinusAssign,
+
+        /// <summary>Augmented assignment operator: <c>*=</c>.</summary>
+        SymbolMultiplyAssign,
+
+        /// <summary>Augmented assignment operator: <c>**=</c>.</summary>
+        SymbolExponentAssign,
+
+        /// <summary>Augmented assignment operator: <c>/=</c>.</summary>
+        SymbolDivideAssign,
+
+        /// <summary>Augmented assignment operator: <c>//=</c>.</summary>
+        SymbolFloorDivideAssign,
+
+        /// <summary>Augmented assignment operator: <c>%=</c>.</summary>
+        SymbolPercentAssign,
+
+        /// <summary>Augmented assignment operator: <c>|=</c>.</summary>
+        SymbolPipeAssign,
+
+        /// <summary>Augmented assignment operator: <c>&amp;=</c>.</summary>
+        SymbolAmpersandAssign,
+
+        /// <summary>Augmented assignment operator: <c>^=</c>.</summary>
+        SymbolCaretAssign,
+
         /// <summary>User-defined name or non-keyword identifier.</summary>
         Name,
 

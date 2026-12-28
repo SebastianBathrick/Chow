@@ -57,10 +57,13 @@ The following is a list of features already implemented in Chow.
 - Sets: |  &  -  ^, and subset comparisons <  <=  >  >=
 - Dict merge: |
 - Unary: -x, not x
+- Augmented assignment: +=  -=  *=  /=  //=  %=  **=  |=  &=  ^= on variables, items and attributes.
+  Lists, sets and dicts are changed in place, as in Python
 
 ### Variables & Scope
 
 - Assignment, function-level scoping (LEGB lookup)
+- Reading a function's variable before it is assigned raises UnboundLocalError, as in Python
 - global and nonlocal declarations
 
 ### Control Flow
@@ -341,7 +344,7 @@ Both derive from `ChowException`, so catching it handles any Chow error. Each er
 
 ## Testing
 
-Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 16,000 random programs using dicts, sets, ints, floats and modules, runs them through both, and requires the same results. More than 2,900 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
+Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 18,000 random programs using dicts, sets, ints, floats, augmented assignment and modules, runs them through both, and requires the same results. More than 3,100 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
 
 ## Benchmarks
 

@@ -206,6 +206,18 @@ public class ChowListTests
         Assert.That(list[0] == "item", Is.True);
     }
 
+    // `+=` and `*=` change the host's own list, where `x = x + y` would only rebind the script's name.
+    [Test]
+    public void Run_AugmentedAssignment_ChangesTheHostsList()
+    {
+        var list = new ChowList();
+        var scope = new ChowScope { ["items"] = list };
+
+        ChowEngine.Run("items += [1, 2]\nitems *= 2\nitems = items + [3]", scope);
+
+        Assert.That(list.ToString(), Is.EqualTo("[1, 2, 1, 2]"));
+    }
+
     [Test]
     public void ToString_EmptyList_MatchesChowValueRepresentation()
     {

@@ -8,6 +8,41 @@ namespace Chow.Tests.UnitTests;
 
 public class SyntaxMapsTests
 {
+    [TestCase("+=", "Add")]
+    [TestCase("-=", "Subtract")]
+    [TestCase("*=", "Multiply")]
+    [TestCase("/=", "Divide")]
+    [TestCase("//=", "FloorDivide")]
+    [TestCase("%=", "Modulus")]
+    [TestCase("**=", "Exponentiate")]
+    [TestCase("|=", "BinaryOr")]
+    [TestCase("&=", "BinaryAnd")]
+    [TestCase("^=", "BinaryXor")]
+    public void TryGetAugmentedOperator_AugmentedToken_GivesTheOperatorItIsWrittenWith(string text, string expected)
+    {
+        Assert.That(SyntaxMaps.TryGetAugmentedOperator(ScanOperator($"x{text}1"), out var op), Is.True);
+        Assert.That(op.ToString(), Is.EqualTo(expected));
+        Assert.That(OperatorStrings.ToSource(op) + "=", Is.EqualTo(text));
+    }
+
+    [TestCase("=")]
+    [TestCase("+")]
+    [TestCase("==")]
+    [TestCase("<=")]
+    public void TryGetAugmentedOperator_OtherToken_ReturnsFalse(string text)
+    {
+        Assert.That(SyntaxMaps.TryGetAugmentedOperator(ScanOperator($"x{text}1"), out _), Is.False);
+    }
+
+    // The type of the token after the name that `source` starts with.
+    static TokenType ScanOperator(string source)
+    {
+        var tokens = new Scanner(source, new TokenStream(), []).TokenizeSourceCode();
+        tokens.Consume();
+
+        return tokens.PeekType();
+    }
+
     [Test]
     public void IsExpressionStart_TokenTypeCanBeginExpression_ReturnsTrue()
     {

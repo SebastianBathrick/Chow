@@ -29,6 +29,12 @@ The rows on float `//`, the last digit of a float `**`, and recursion between a 
 in a Unity player were added and run that day too, the last two in Windows players built with Unity 6000.5.
 The row on range equality was removed the same day. Instances, classes and functions, which were never
 equal to themselves and had no row, were corrected with it.
+Later that day Chow got `+=` and the other nine augmented assignments, and began to raise an error for a
+variable that is read before it is assigned. The rows on both were removed. The rows on class variables,
+on `global` in an enclosing function, on enclosing functions with more than 64 variables, on a late
+`global`, and on the `TypeError` for joining or repeating a sequence were added and run.
+On 2026-12-28 the errors for a missing colon and for brackets that don't match became CPython's, and the
+rows on scripts with more than one syntax error and on errors inside an f-string were added and run.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N` and
 `in <module>` suffixes are left out.
 
@@ -53,7 +59,7 @@ Chow errors are shown the way the host receives them, as `ErrorName: message`. T
 | `lambda` | `lambda x: x` | `SyntaxError` | Not supported |
 | Comprehensions | `[x for x in y]` | `SyntaxError` | Not supported |
 | Tuples and unpacking | `(1, 2)`, `a, b = 1, 2` | `SyntaxError` | Not supported |
-| Augmented assignment | `x += 1` | `SyntaxError` | Not supported |
+| Augmented assignment in a class body | `class A:` with `n = 1` and `n += 1` in it | `SyntaxError: expected 'def, pass, or a class variable assignment'` | Not supported |
 | Chained assignment | `a = b = 1` | `SyntaxError` | Not supported |
 | Default parameters, keyword arguments, `*args`, `**kwargs` | `def f(x=1)`, `f(x=1)` | `SyntaxError` | Not supported |
 | Exceptions: `try`/`except`/`finally`, `raise`, `assert` | `try:` | `SyntaxError` (the keywords are reserved but not parsed) | Not supported |
@@ -71,7 +77,7 @@ Chow errors are shown the way the host receives them, as `ErrorName: message`. T
 | Backslash line continuation | `1 + \` | `SyntaxError: Unexpected character '\'` (lines continue fine inside brackets) | Not supported |
 | Unary `+` | `+1` | `SyntaxError` | Not supported |
 | `~`, `<<`, `>>` | `~5`, `1 << 2` | `SyntaxError` | Not supported |
-| Slice assignment | `a[0:1] = [9]` | `SyntaxError: slice assignment is not supported` | Not supported |
+| Slice assignment | `a[0:1] = [9]`, `a[0:1] += [9]` | `SyntaxError: slice assignment is not supported` | Not supported |
 | `for` targets other than a plain name | `for p.x in items:` | `SyntaxError` | Not supported |
 | Class inheritance | `class B(A):` | `SyntaxError` | Not supported |
 
@@ -173,7 +179,9 @@ Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`,
 
 | Behavior | Example | CPython | Chow | Status |
 |---|---|---|---|---|
-| Reading a local before it's assigned | `x = 1`, then `def f(): y = x; x = 2` | `UnboundLocalError` | reads the global `x` | Bug |
+| A variable that an enclosing function declares `global` | `x = 0`, then `def a():` with `x = 1` and a `def b():` that runs `global x` and returns the result of an inner function that reads `x` | reads the global `x` (`0`) | reads the `x` of `a` (`1`) | Bug |
+| Class variable set from a function's variable that has no value yet | `def f():` with `class A:` holding `k = x`, then `x = 2` | `NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope` | `UnboundLocalError: cannot access local variable 'x' where it is not associated with a value` | Bug (wording) |
+| Reading a variable that has no value yet, from a function inside one with more than 64 variables | an inner function that reads `x` before the function around it assigns `x`, when a function further out has an `x` too | `NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope` | reads the `x` further out. With 64 variables or fewer it raises the same error as CPython | Bug |
 | Assigning a `nonlocal` name before the enclosing function has | `def outer():` with an `inner()` that runs `nonlocal n` and `n = 7`, called before `outer` runs `n = 1` | assigns it | `NameError: name 'n' is not defined` | Bug |
 | Chained comparisons evaluate the middle operand twice | `1 < f() < 3` | calls `f()` once | calls `f()` twice, so its side effects happen twice | Bug |
 | Missing-argument message | `f(1)` for `def f(a, b)` | `f() missing 1 required positional argument: 'b'` | `f() takes 2 positional arguments but 1 were given` | Bug (wording) |
@@ -210,6 +218,10 @@ and a module has no file unless the host sets its `__file__`.
 | Handling errors in a script | `try`/`except` | none: every error ends the script and reaches the host as a `ChowException` | Not supported |
 | `next()` on an exhausted iterator | raises a catchable `StopIteration` | raises `StopIteration`, which a script can't catch. Use `next(it, default)`. | Not supported |
 | Error format | traceback | `ErrorName: message on line N` | By design |
-| Syntax error messages | describe the code, e.g. `expected ':'`; indentation problems raise `IndentationError` | name Chow's token types, e.g. `expected 'SymbolColon'`; indentation problems raise `SyntaxError: expected 'Indent'` | Bug (wording) |
+| Syntax error messages | describe the code, e.g. `invalid syntax. Perhaps you forgot a comma?` for `[1 2]`; indentation problems raise `IndentationError` | mostly name Chow's token types, e.g. `expected 'SymbolRightBracket'`; indentation problems raise `SyntaxError: expected 'Indent'` | Bug (wording) |
+| `global x` after `x` was both assigned and read | `name 'x' is used prior to global declaration` | `name 'x' is assigned to before global declaration` | Bug (wording) |
+| Script with more than one syntax error | usually the first one, so `expected ':'` for `if x` followed by `y = (` in the block | unknown characters, inconsistent indentation and brackets that don't match are found first, in the whole script: `'(' was never closed` | Bug |
+| Error inside an f-string | on the f-string's line. A syntax error there starts with `f-string: `. | always `on line 1`, and without `f-string: `. A bracket left open in `f'{(1}'` is `'(' was never closed`, where CPython says that `}` doesn't match it. | Bug |
 | Ordering `TypeError` message | `'<' not supported between instances of 'int' and 'str'` | `unsupported operand type(s) for <: 'int' and 'str'` | Bug (wording) |
+| Joining or repeating a sequence with the wrong type | `can only concatenate str (not "int") to str` for `'a' + 1`, `can't multiply sequence by non-int of type 'float'` for `[1] * 1.5` | `unsupported operand type(s) for +: 'str' and 'int'`, `unsupported operand type(s) for *: 'list' and 'float'`. The same goes for `+=` and `*=`. | Bug (wording) |
 | Warnings | e.g. `SyntaxWarning` for `x is 1` | none | Not supported |

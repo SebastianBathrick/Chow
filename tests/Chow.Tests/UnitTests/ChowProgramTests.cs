@@ -204,40 +204,48 @@ public class ChowProgramTests
         });
     }
 
-    // Pins a known bug listed in docs/CPYTHON_DIFFERENCES.md: CPython raises UnboundLocalError.
+    // Whether a local has been assigned is up to each call, and a global of its name doesn't stand in.
     [Test]
-    public void Run_LocalReadBeforeAssignment_ReadsTheGlobal()
+    public void Run_LocalAssignedInSomeCallsOnly_IsUnboundInTheOthers()
     {
-        ChowObject result = ChowEngine.Run(
+        var program = ChowEngine.Compile(
             """
             x = 1
             def f(assign):
                 if assign:
                     x = 2
                 return x
-            f(False) * 10 + f(True)
+            f(True)
+            f(False)
             """);
 
-        Assert.That(result == 12L, Is.True);
+        for (var run = 0; run < 2; run++)
+        {
+            var exception = Assert.Throws<UnboundLocalException>(() => ChowEngine.Run(program));
+
+            Assert.That(exception!.LineNumber, Is.EqualTo(5));
+            Assert.That(exception.ErrorName, Is.EqualTo("UnboundLocalError"));
+            Assert.That(exception.UndefinedName, Is.EqualTo("x"));
+        }
     }
 
-    // CPython raises UnboundLocalError here, which is a NameError.
+    // A host may catch every kind of unset name as one.
     [Test]
-    public void Run_LocalReadBeforeAssignmentWithNoGlobal_ThrowsNameErrorOnItsLine()
+    public void Run_LocalReadBeforeAssignment_ThrowsAKindOfNameError()
     {
-        const string source =
-            """
-            def f():
-                y = 1
-                return x
-                x = 2
-            f()
-            """;
+        Assert.Catch<UndefinedNameException>(() => ChowEngine.Run("def f():\n    return x\n    x = 2\nf()"));
+    }
 
-        var exception = Assert.Throws<UndefinedNameException>(() => ChowEngine.Run(source));
+    // A failed `+=` must leave the operand stack and the variable as they were.
+    [Test]
+    public void Run_AugmentedAssignmentFails_LeavesTheVariable()
+    {
+        var scope = new ChowScope { ["x"] = 1L };
 
-        Assert.That(exception!.LineNumber, Is.EqualTo(3));
-        Assert.That(exception.Message, Does.Contain("'x'"));
+        Assert.Throws<DataTypeException>(() => ChowEngine.Run("x += 'a'", scope));
+        ChowEngine.Run("x += 1", scope);
+
+        Assert.That(scope["x"] == 2L, Is.True);
     }
 
     #endregion

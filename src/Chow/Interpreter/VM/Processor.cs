@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Chow.Bytecode;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -169,6 +170,9 @@ namespace Chow.Interpreter.VM
                     case OperationCode.PushLocalSlotValue:
                         ExecutePushLocalSlotValue(instr.Operand);
                         break;
+                    case OperationCode.PushLocalValue:
+                        ExecutePushLocalValue(instr.Operand);
+                        break;
                     case OperationCode.AssignLocal:
                         ExecuteAssignVariable(instr.Operand);
                         break;
@@ -264,6 +268,19 @@ namespace Chow.Interpreter.VM
                         break;
 
                     // -- Expression Evaluation Operations --------------------------------------------
+                    // In the loop like the plain operators, since loops count with these two.
+                    case OperationCode.InPlaceAdd:
+                        _valStack.Push(SourceValue.Add(_valStack.Pop(), _valStack.Pop(), isInPlace: true));
+                        break;
+                    case OperationCode.InPlaceSubtract:
+                        _valStack.Push(SourceValue.Subtract(_valStack.Pop(), _valStack.Pop(), isInPlace: true));
+                        break;
+                    case OperationCode.InPlaceOperation:
+                        ExecuteInPlaceOperation((Operator)instr.Operand);
+                        break;
+                    case OperationCode.Duplicate:
+                        ExecuteDuplicate(instr.Operand);
+                        break;
                     case OperationCode.CoerceToStr:
                         _valStack.Push(new SourceValue(_valStack.Pop().ToString()));
                         break;
@@ -339,6 +356,32 @@ namespace Chow.Interpreter.VM
                     _valStack.Push(SourceValue.BitwiseXor(r, l));
                     break;
             }
+        }
+
+        // The operator of an augmented assignment other than `+=` and `-=`, such as `*=`.
+        void ExecuteInPlaceOperation(Operator op)
+        {
+            var r = _valStack.Pop();
+            var l = _valStack.Pop();
+
+            _valStack.Push(InPlaceEvaluator.Evaluate(op, ref r, ref l));
+        }
+
+        // Pushes the top one or two values again, in the same order.
+        void ExecuteDuplicate(int count)
+        {
+            if (count == 1)
+            {
+                _valStack.Push(_valStack.Peek());
+                return;
+            }
+
+            var top = _valStack.Pop();
+            var below = _valStack.Peek();
+
+            _valStack.Push(top);
+            _valStack.Push(below);
+            _valStack.Push(top);
         }
 
         void EvaluateIn(bool negate)
@@ -434,6 +477,9 @@ namespace Chow.Interpreter.VM
             _callStack.CurrentScope.AssignSlotValue(slot, ref assignVal);
         }
 
+        // Out of line, which it always was before it became small enough for a runtime to inline: the
+        // instruction loop is one large method, and is slower with more in it.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         void ExecutePushLocalSlotValue(int slot)
         {
             var scope = _callStack.CurrentScope;
@@ -444,16 +490,26 @@ namespace Chow.Interpreter.VM
                 return;
             }
 
-            // Read before it was assigned, so an enclosing or module variable of that name is used, or
-            // else a built-in.
-            var varName = _callStack.CurrentBytecodeChunk.LocalSlots.GetName(slot);
+            ThrowUnboundLocal(_callStack.CurrentBytecodeChunk.LocalSlots.GetName(slot));
+        }
 
-            if (!_callStack.TryGetVariableValue(varName, out var varValue))
+        // A local of a function that has too many of them for slots.
+        void ExecutePushLocalValue(int operand)
+        {
+            var varName = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
+
+            if (!_callStack.CurrentScope.TryGetVariableValue(varName, out var varValue))
             {
-                varValue = _callStack.GetBuiltIn(varName);
+                ThrowUnboundLocal(varName);
             }
 
             _valStack.Push(varValue);
+        }
+
+        // Read before it was assigned. A variable of the same name outside the function doesn't count.
+        void ThrowUnboundLocal(string name)
+        {
+            throw new UnboundLocalException(name, _callStack.CurrentLineNum);
         }
 
         void ExecuteAssignVariable(int operand)

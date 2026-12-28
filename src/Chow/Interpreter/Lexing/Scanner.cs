@@ -32,12 +32,18 @@ namespace Chow.Interpreter.Lexing
                 + "use sys.set_int_max_str_digits() to increase the limit - Consider hexadecimal "
                 + "for huge integer literals to avoid decimal conversion limits.";
     
+            const string BracketNeverClosedFormat = "'{0}' was never closed";
+            const string UnmatchedBracketFormat = "unmatched '{0}'";
+            const string WrongBracketFormat =
+                "closing parenthesis '{0}' does not match opening parenthesis '{1}'";
+            const string OpeningLineFormat = " on line {0}";
+    
             readonly string _sourceCode;
             readonly ITokenStream _tokenStream;
             readonly HashSet<string> _names;
 
             readonly Stack<int> _indentLevels;
-            readonly Stack<char> _openingBrackets;
+            readonly Stack<OpeningBracket> _openingBrackets;
     
             int _charIdx;
             int _lineNum;
@@ -55,7 +61,7 @@ namespace Chow.Interpreter.Lexing
                 _charIdx = 0;
                 _lineNum = 1;
                 _indentLevels = new Stack<int>();
-                _openingBrackets = new Stack<char>();
+                _openingBrackets = new Stack<OpeningBracket>();
                 _isLineBegin = true;
                 _indentLevels.Push(0);
             }
@@ -85,7 +91,12 @@ namespace Chow.Interpreter.Lexing
     
                 if (_openingBrackets.Count > 0)
                 {
-                    throw new ScannerException("Bracket(s) never closed in source code", _lineNum);
+                    // The innermost one, as in CPython.
+                    var bracket = _openingBrackets.Peek();
+    
+                    throw new ScannerException(
+                        string.Format(BracketNeverClosedFormat, bracket.Symbol),
+                        bracket.LineNumber);
                 }
     
                 // BinaryAdd dedent tokens for each block nested within the top-level to mark their end
@@ -291,12 +302,32 @@ namespace Chow.Interpreter.Lexing
                         tokenType = TokenType.SymbolColon;
                         break;
                     case '+':
+                        if (TryScanLexeme("+=", TokenType.SymbolPlusAssign))
+                        {
+                            return true;
+                        }
+    
                         tokenType = TokenType.SymbolPlus;
                         break;
                     case '-':
+                        if (TryScanLexeme("-=", TokenType.SymbolMinusAssign))
+                        {
+                            return true;
+                        }
+    
                         tokenType = TokenType.SymbolMinus;
                         break;
                     case '*':
+                        if (TryScanLexeme("*=", TokenType.SymbolMultiplyAssign))
+                        {
+                            return true;
+                        }
+    
+                        if (TryScanLexeme("**=", TokenType.SymbolExponentAssign))
+                        {
+                            return true;
+                        }
+    
                         if (TryScanCompoundOp('*', TokenType.SymbolExponent, "**"))
                         {
                             return true;
@@ -306,6 +337,16 @@ namespace Chow.Interpreter.Lexing
                         break;
     
                     case '/':
+                        if (TryScanLexeme("/=", TokenType.SymbolDivideAssign))
+                        {
+                            return true;
+                        }
+    
+                        if (TryScanLexeme("//=", TokenType.SymbolFloorDivideAssign))
+                        {
+                            return true;
+                        }
+    
                         if (TryScanCompoundOp('/', TokenType.SymbolFloorDivide, "//"))
                         {
                             return true;
@@ -314,16 +355,36 @@ namespace Chow.Interpreter.Lexing
                         tokenType = TokenType.SymbolDivide;
                         break;
                     case '%':
+                        if (TryScanLexeme("%=", TokenType.SymbolPercentAssign))
+                        {
+                            return true;
+                        }
+    
                         tokenType = TokenType.SymbolPercent;
                         break;
     
                     case '|':
+                        if (TryScanLexeme("|=", TokenType.SymbolPipeAssign))
+                        {
+                            return true;
+                        }
+    
                         tokenType = TokenType.SymbolPipe;
                         break;
                     case '&':
+                        if (TryScanLexeme("&=", TokenType.SymbolAmpersandAssign))
+                        {
+                            return true;
+                        }
+    
                         tokenType = TokenType.SymbolAmpersand;
                         break;
                     case '^':
+                        if (TryScanLexeme("^=", TokenType.SymbolCaretAssign))
+                        {
+                            return true;
+                        }
+    
                         tokenType = TokenType.SymbolCaret;
                         break;
                     case '!':
@@ -399,6 +460,24 @@ namespace Chow.Interpreter.Lexing
                 MoveToNextChar();
                 MoveToNextChar();
                 AddNewToken(compoundType, compoundStrRep, _lineNum);
+                return true;
+            }
+    
+            // Scans an operator of any length, for those that TryScanCompoundOp can't tell apart: `**`
+            // also starts `**=`, so the longer one has to be tried first.
+            bool TryScanLexeme(string lexeme, TokenType type)
+            {
+                if (string.CompareOrdinal(_sourceCode, _charIdx, lexeme, 0, lexeme.Length) != 0)
+                {
+                    return false;
+                }
+    
+                for (var i = 0; i < lexeme.Length; i++)
+                {
+                    MoveToNextChar();
+                }
+    
+                AddNewToken(type, lexeme, _lineNum);
                 return true;
             }
     
@@ -798,14 +877,45 @@ namespace Chow.Interpreter.Lexing
     
             void PushOpeningBracket(char bracket)
             {
-                _openingBrackets.Push(bracket);
+                _openingBrackets.Push(new OpeningBracket(bracket, _lineNum));
             }
     
             void PopClosingBracket(char closingChar, char expectedOpening)
             {
-                if (_openingBrackets.Count == 0 || _openingBrackets.Pop() != expectedOpening)
+                if (_openingBrackets.Count == 0)
                 {
-                    throw new ScannerException($"Unexpected '{closingChar}'", _lineNum);
+                    throw new ScannerException(string.Format(UnmatchedBracketFormat, closingChar), _lineNum);
+                }
+    
+                var opening = _openingBrackets.Pop();
+    
+                if (opening.Symbol == expectedOpening)
+                {
+                    return;
+                }
+    
+                var message = string.Format(WrongBracketFormat, closingChar, opening.Symbol);
+    
+                // CPython only says where the opening bracket is if it isn't on this line.
+                if (opening.LineNumber != _lineNum)
+                {
+                    message += string.Format(OpeningLineFormat, opening.LineNumber);
+                }
+    
+                throw new ScannerException(message, _lineNum);
+            }
+    
+            // A bracket that has not been closed yet, and where it is.
+            readonly struct OpeningBracket
+            {
+                public char Symbol { get; }
+    
+                public int LineNumber { get; }
+    
+                public OpeningBracket(char symbol, int lineNumber)
+                {
+                    Symbol = symbol;
+                    LineNumber = lineNumber;
                 }
             }
     

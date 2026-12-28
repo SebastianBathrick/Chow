@@ -138,6 +138,20 @@ namespace Chow.Interpreter.Semantics
                     RecordBinding(varAssignNode.Name, varAssignNode.LineNumber);
                     break;
 
+                case AugmentedAssignNode augmentedNode:
+                    // CPython counts the name as assigned and not as used.
+                    if (augmentedNode.Target is NameNode augmentedName)
+                    {
+                        RecordBinding(augmentedName.Name, augmentedName.LineNumber);
+                    }
+                    else
+                    {
+                        PreScan(augmentedNode.Target);
+                    }
+
+                    PreScan(augmentedNode.Expression);
+                    break;
+
                 case FunctionNode funcNode:
                     // The def-name binding belongs to the current scope; the body is opaque to this pre-scan.
                     RecordBinding(funcNode.Name, funcNode.LineNumber);
@@ -319,6 +333,11 @@ namespace Chow.Interpreter.Semantics
                         Annotate(varAssignNode.Expression);
                         varAssignNode.Resolution = ResolveName(varAssignNode.Name);
                         break;
+
+                    case AugmentedAssignNode augmentedNode:
+                        Annotate(augmentedNode.Target);
+                        node = augmentedNode.Expression;
+                        continue;
 
                     case FunctionNode funcNode:
                         funcNode.Resolution = ResolveName(funcNode.Name);

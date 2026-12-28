@@ -130,6 +130,7 @@ public class LocalSlotTableTests
     [TestCase("def f(len):\n    return len", OperationCode.PushLocalSlotValue)]
     [TestCase("def f():\n    global len\n    return len", OperationCode.PushGlobalValue)]
     [TestCase("def f():\n    return other", OperationCode.PushVariableValue)]
+    [TestCase("def f():\n    other += 1", OperationCode.PushLocalSlotValue)]
     public void Compile_NameReadInFunction_UsesTheInstructionForItsKind(string source, object expected)
     {
         var codes = CompileFunction(source).Instructions.Select(instr => instr.Code).ToList();
@@ -140,6 +141,28 @@ public class LocalSlotTableTests
         ];
 
         Assert.That(codes.Where(code => reads.Contains(code)), Is.EqualTo(new[] { (OperationCode)expected }));
+    }
+
+    // A name that an enclosing function assigns anywhere is read from the functions around this one,
+    // so neither a global nor a built-in of that name can stand in for it.
+    [TestCase("def f():\n    x = 1\n    def g():\n        return x")]
+    [TestCase("def f(len):\n    def g():\n        return len")]
+    [TestCase("def f():\n    def g():\n        return f'{x}'\n    x = 1")]
+    [TestCase("def f():\n    x = 1\n    def m():\n        def g():\n            return x")]
+    public void Compile_EnclosingFunctionsLocal_IsReadAsNonlocal(string source)
+    {
+        var chunk = CompileFunction(source);
+
+        while (FindFunction(chunk) is { } inner)
+        {
+            chunk = inner;
+        }
+
+        var codes = chunk.Instructions.Select(instr => instr.Code).ToList();
+
+        Assert.That(codes, Does.Contain(OperationCode.PushNonLocalValue));
+        Assert.That(codes, Does.Not.Contain(OperationCode.PushVariableValue));
+        Assert.That(codes, Does.Not.Contain(OperationCode.PushBuiltInOrVariable));
     }
 
     [Test]
@@ -177,6 +200,20 @@ public class LocalSlotTableTests
     static BytecodeChunk CompileFunction(string sourceCode)
     {
         return ((FunctionDefinition)VirtualMachine.Compile(sourceCode).ReadConstant(0).ToObject()).BytecodeChunk;
+    }
+
+    // The function that this code declares, or null.
+    static BytecodeChunk? FindFunction(BytecodeChunk chunk)
+    {
+        foreach (var instr in chunk.Instructions.Where(instr => instr.Code == OperationCode.PushConstantValue))
+        {
+            if (chunk.ReadConstant(instr.Operand).ToObject() is FunctionDefinition definition)
+            {
+                return definition.BytecodeChunk;
+            }
+        }
+
+        return null;
     }
 
     static string[] NamesOf(LocalSlotTable table)

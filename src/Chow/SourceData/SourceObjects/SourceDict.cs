@@ -17,6 +17,13 @@ namespace Chow.SourceData
         const string ClearMethodName = "clear";
         const string PopMethodName = "pop";
         const string UpdateMethodName = "update";
+
+        const int PairLength = 2;
+        const string PairLengthErrorFormat =
+            "dictionary update sequence element #{0} has length {1}; 2 is required";
+        const string PairTypeErrorFormat =
+            "cannot convert dictionary update sequence element #{0} to a sequence";
+
         const string SetMethodName = "setdefault";
         const string KeysMethodName = "keys";
         const string ValuesMethodName = "values";
@@ -258,13 +265,66 @@ namespace Chow.SourceData
                 return SourceValue.None;
             }
 
-            if (args[0].DataType != DataType.Dict)
+            UpdateWith(args[0]);
+            return SourceValue.None;
+        }
+
+        /// <summary>
+        /// (CPython: <c>dict_update_arg</c>) Adds the entries of a dict, or of an iterable of key and
+        /// value pairs, as <c>update</c>, <c>dict()</c> and <c>|=</c> do.
+        /// </summary>
+        public void UpdateWith(SourceValue other)
+        {
+            if (other.DataType == DataType.Dict)
             {
-                throw new DataTypeException($"'{DataTypeNames.GetTypeName(args[0])}' object is not a dict");
+                MergeFrom((SourceDict)other.ToObject());
+                return;
             }
 
-            MergeFrom((SourceDict)args[0].ToObject());
-            return SourceValue.None;
+            // (CPython: PyDict_MergeFromSeq2) The pairs before one that is wrong stay added.
+            var pairs = IteratorFactory.GetIterator(other);
+
+            for (var position = 0L; pairs.TryMoveNext(out var pair); position++)
+            {
+                AddPair(pair, position);
+            }
+        }
+
+        void AddPair(SourceValue pair, long position)
+        {
+            var items = pair.DataType == DataType.List
+                ? (SourceList)pair.ToObject()
+                : ToPairItems(pair, position);
+
+            if (items.Length != PairLength)
+            {
+                throw new ValueException(string.Format(PairLengthErrorFormat, position, items.Length));
+            }
+
+            SetItem(items.GetItem(new SourceValue(0L)), items.GetItem(new SourceValue(1L)));
+        }
+
+        static SourceList ToPairItems(SourceValue pair, long position)
+        {
+            SourceIterator iterator;
+
+            try
+            {
+                iterator = IteratorFactory.GetIterator(pair);
+            }
+            catch (DataTypeException)
+            {
+                throw new DataTypeException(string.Format(PairTypeErrorFormat, position));
+            }
+
+            var items = new SourceList();
+
+            while (iterator.TryMoveNext(out var item))
+            {
+                items.AppendItem(item);
+            }
+
+            return items;
         }
 
         SourceValue SetDefault(SourceValue[] args)

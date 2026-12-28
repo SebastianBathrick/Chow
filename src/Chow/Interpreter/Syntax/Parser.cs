@@ -21,6 +21,9 @@ namespace Chow.Interpreter.Syntax
         const string ClassMemberExpected = "def, pass, or a class variable assignment";
 
         const string InvalidSyntax = "invalid syntax";
+        const string BlockColonExpected = "expected ':'";
+        const string DictColonExpected = "':' expected after dictionary key";
+        const string IllegalAugmentedTargetFormat = "'{0}' is an illegal expression for augmented assignment";
         const string ImportAllUnsupported = "'import *' is not supported";
         const string RelativeImportUnsupported = "relative imports are not supported";
         const string UnbracketedTrailingComma = "trailing comma not allowed without surrounding parentheses";
@@ -72,9 +75,11 @@ namespace Chow.Interpreter.Syntax
             return new ModuleNode(block);
         }
 
-        Node ParseBlock()
+        /// <param name="isOnlyColonAllowed">See <see cref="ConsumeBlockColon"/>.</param>
+        Node ParseBlock(bool isOnlyColonAllowed = false)
         {
-            _tokens.ConsumeMatches(TokenType.SymbolColon, TokenType.Newline);
+            ConsumeBlockColon(isOnlyColonAllowed);
+            _tokens.ConsumeMatch(TokenType.Newline);
             var lineNum = _tokens.ConsumeMatch(TokenType.Indent).LineNumber;
 
             var statements = new List<Node>();
@@ -88,6 +93,23 @@ namespace Chow.Interpreter.Syntax
             }
 
             return new BlockNode(statements, lineNum);
+        }
+
+        // Takes the colon that starts a block. Without one, CPython asks for it if the line ends there,
+        // and also where nothing else could have come next: after `else` and a function's parameters.
+        // Anywhere else, as in `if x y:`, the colon may not be what is wrong.
+        void ConsumeBlockColon(bool isOnlyColonAllowed)
+        {
+            if (_tokens.TryConsumeMatch(TokenType.SymbolColon))
+            {
+                return;
+            }
+
+            var isColonMissing = isOnlyColonAllowed || _tokens.IsMatch(TokenType.Newline, TokenType.EndOfCode);
+
+            throw SyntaxException.FromMessage(
+                isColonMissing ? BlockColonExpected : InvalidSyntax,
+                _tokens.LineNumber);
         }
 
         #region Statement Methods
@@ -154,7 +176,8 @@ namespace Chow.Interpreter.Syntax
         /// </summary>
         Node ParseClassBody(string className, int lineNum)
         {
-            _tokens.ConsumeMatches(TokenType.SymbolColon, TokenType.Newline);
+            ConsumeBlockColon(isOnlyColonAllowed: false);
+            _tokens.ConsumeMatch(TokenType.Newline);
             _tokens.ConsumeMatch(TokenType.Indent);
 
             var methods = new List<FunctionNode>();
@@ -208,7 +231,7 @@ namespace Chow.Interpreter.Syntax
             // so '=' can only be checked for after parsing the target expression.
             if (!_tokens.TryConsumeMatch(TokenType.SymbolAssign))
             {
-                return new ExpressionStatementNode(targetNode, lineNum);
+                return ParseAfterExpression(targetNode, lineNum);
             }
 
             var expr = ParseExpression();
@@ -232,7 +255,75 @@ namespace Chow.Interpreter.Syntax
 
         Node ParseExpressionStatement(int lineNum)
         {
-            return new ExpressionStatementNode(ParseExpression(), lineNum);
+            return ParseAfterExpression(ParseExpression(), lineNum);
+        }
+
+        // Makes a statement of an expression that no '=' follows: an augmented assignment if one of
+        // its operators comes next, or else the expression by itself.
+        Node ParseAfterExpression(Node expr, int lineNum)
+        {
+            if (!SyntaxMaps.TryGetAugmentedOperator(_tokens.PeekType(), out var op))
+            {
+                return new ExpressionStatementNode(expr, lineNum);
+            }
+
+            if (!(expr is NameNode || expr is AttributeAccessNode || expr is SubscriptNode))
+            {
+                throw SyntaxException.FromMessage(
+                    string.Format(IllegalAugmentedTargetFormat, DescribeExpression(expr)),
+                    lineNum);
+            }
+
+            _tokens.Consume();
+            return new AugmentedAssignNode(expr, op, ParseExpression(), lineNum);
+        }
+
+        // (CPython: _PyPegen_get_expr_name) What a syntax error calls a kind of expression.
+        static string DescribeExpression(Node node)
+        {
+            switch (node)
+            {
+                case LiteralNode literal when literal.Value == null:
+                    return "None";
+                case LiteralNode literal when literal.Value is bool value:
+                    return value ? "True" : "False";
+                case LiteralNode _:
+                    return "literal";
+                case ListNode _:
+                    return "list";
+                case DictionaryNode _:
+                    return "dict literal";
+                case SetNode _:
+                    return "set display";
+                case CallNode _:
+                    return "function call";
+                case FStringNode _:
+                    return "f-string expression";
+                case ExpressionNode expression when IsComparison(expression.Operator):
+                    return "comparison";
+                default:
+                    return "expression";
+            }
+        }
+
+        static bool IsComparison(Operator op)
+        {
+            switch (op)
+            {
+                case Operator.Equal:
+                case Operator.NotEqual:
+                case Operator.Less:
+                case Operator.Greater:
+                case Operator.LessEqual:
+                case Operator.GreaterEqual:
+                case Operator.In:
+                case Operator.NotIn:
+                case Operator.Is:
+                case Operator.IsNot:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         Node ParseFunctionDefinition(int lineNum)
@@ -255,7 +346,11 @@ namespace Chow.Interpreter.Syntax
             }
 
             _tokens.ConsumeMatch(TokenType.SymbolRightParen);
-            return new FunctionNode(functionName, paramList, ParseBlock(), lineNum);
+            return new FunctionNode(
+                functionName,
+                paramList,
+                ParseBlock(isOnlyColonAllowed: true),
+                lineNum);
         }
 
         Node ParseIfStatement(int lineNum)
@@ -275,7 +370,7 @@ namespace Chow.Interpreter.Syntax
             if (!_tokens.TryConsumeMatch(TokenType.KeywordElif))
             {
                 return _tokens.TryConsumeMatch(TokenType.KeywordElse)
-                    ? new BranchStatementNode(null, ParseBlock(), null, lineNum)
+                    ? new BranchStatementNode(null, ParseBlock(isOnlyColonAllowed: true), null, lineNum)
                     : null;
             }
 
@@ -311,7 +406,11 @@ namespace Chow.Interpreter.Syntax
             }
 
             var elseLineNum = _tokens.Consume().LineNumber;
-            elseBranch = new BranchStatementNode(null, ParseBlock(), null, elseLineNum);
+            elseBranch = new BranchStatementNode(
+                null,
+                ParseBlock(isOnlyColonAllowed: true),
+                null,
+                elseLineNum);
 
             return new ForStatementNode(target, iterable, block, elseBranch, lineNum);
         }
@@ -897,7 +996,11 @@ namespace Chow.Interpreter.Syntax
         void ParseDictEntry(List<Node> keys, List<Node> values)
         {
             var key = ParseExpression();
-            _tokens.ConsumeMatch(TokenType.SymbolColon);
+
+            if (!_tokens.TryConsumeMatch(TokenType.SymbolColon))
+            {
+                throw SyntaxException.FromMessage(DictColonExpected, key.LineNumber);
+            }
 
             var value = ParseExpression();
 

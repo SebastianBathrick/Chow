@@ -66,6 +66,11 @@ namespace Chow.Bytecode
         PushLocalSlotValue,
         ImportModule,
         ImportSubmodule,
-        ImportFrom
+        ImportFrom,
+        PushLocalValue,
+        Duplicate,
+        InPlaceOperation,
+        InPlaceAdd,
+        InPlaceSubtract
     }
 }

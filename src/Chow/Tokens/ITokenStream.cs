@@ -42,32 +42,6 @@
         Token ConsumeMatch(TokenType expectedType);
 
         /// <summary>
-        /// Consumes two or more tokens in order, requiring each to match its expected type;
-        /// otherwise, an exception will be thrown.
-        /// </summary>
-        /// <param name="expectedType1">
-        /// The token type the first consumed token's type will be
-        /// compared to.
-        /// </param>
-        /// <param name="expectedType2">
-        /// The token type the second consumed token's type will be
-        /// compared to.
-        /// </param>
-        /// <param name="expectedTypes">
-        /// The token types any further consumed tokens' types will be
-        /// compared to, in order.
-        /// </param>
-        /// <returns>The token selected after all expected tokens are consumed.</returns>
-        /// <exception cref="SyntaxException">
-        /// An exception containing the first expected token type
-        /// that did not match and the line of the token it was compared to.
-        /// </exception>
-        Token ConsumeMatches(
-            TokenType expectedType1,
-            TokenType expectedType2,
-            params TokenType[] expectedTypes);
-
-        /// <summary>
         /// Determines whether the selected token is <paramref name="targetType"/>.
         /// </summary>
         /// <param name="targetType">

@@ -1019,6 +1019,32 @@ namespace Chow.SourceData
         }
 
         // set_intersection_update_multi: this set takes over the intersection's table.
+        /// <summary>
+        /// (CPython: <c>set_ior</c>, <c>set_iand</c>, <c>set_isub</c>, <c>set_ixor</c>) Changes the set
+        /// as <c>|=</c>, <c>&amp;=</c>, <c>-=</c> or <c>^=</c> with another set does.
+        /// </summary>
+        /// <returns>False if sets don't have the operator.</returns>
+        public bool TryApplyInPlace(Operator op, SourceValue other)
+        {
+            switch (op)
+            {
+                case Operator.BinaryOr:
+                    UpdateInternal(other);
+                    return true;
+                case Operator.BinaryAnd:
+                    TakeTableOf(IntersectionOfAll(new[] { other }));
+                    return true;
+                case Operator.Subtract:
+                    DifferenceUpdate(other);
+                    return true;
+                case Operator.BinaryXor:
+                    SymmetricDifferenceUpdate(other);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         SourceValue IntersectionUpdateMethod(SourceValue[] args)
         {
             TakeTableOf(IntersectionOfAll(args));

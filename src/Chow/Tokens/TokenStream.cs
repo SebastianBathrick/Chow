@@ -74,28 +74,6 @@ namespace Chow.Tokens
         }
 
         /// <inheritdoc/>
-        public Token ConsumeMatches(
-            TokenType expectedType1,
-            TokenType expectedType2,
-            params TokenType[] expectedTypes)
-        {
-            ConsumeMatch(expectedType1);
-            ConsumeMatch(expectedType2);
-
-            if (expectedTypes == null || expectedTypes.Length == 0)
-            {
-                return SelectedToken;
-            }
-
-            foreach (var type in expectedTypes)
-            {
-                ConsumeMatch(type);
-            }
-
-            return SelectedToken;
-        }
-
-        /// <inheritdoc/>
         public bool IsMatch(TokenType targetType)
         {
             return !IsEndOfStream && SelectedToken.Type == targetType;
