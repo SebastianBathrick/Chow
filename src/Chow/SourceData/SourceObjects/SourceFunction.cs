@@ -8,10 +8,15 @@ namespace Chow.SourceData
 {
     sealed class SourceFunction : SourceObject
     {
+        /// <summary>What CPython calls the type of a method that has been read from an object.</summary>
+        public const string BoundMethodTypeName = "method";
+
         const string RepresentationFormat = "<function {0}>";
         const int HashCombinePrime = 397;
 
         public override DataType Type => DataType.Function;
+
+        public override string TypeName => HasReceiver ? BoundMethodTypeName : base.TypeName;
 
         /// <summary>The compiled bytecode of the function body.</summary>
         public BytecodeChunk BytecodeChunk { get; }

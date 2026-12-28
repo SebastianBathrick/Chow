@@ -8,7 +8,7 @@ namespace Chow.SourceData
     /// </summary>
     sealed class SourceSetIterator : SourceIterator
     {
-        const string IteratorTypeName = "set_iterator";
+        public const string IteratorTypeName = "set_iterator";
         const string ChangedSizeError = "Set changed size during iteration";
         const int InvalidatedUsed = -1;
 

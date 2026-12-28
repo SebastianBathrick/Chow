@@ -133,6 +133,41 @@ public class ChowRunSettingsTests
         });
     }
 
+    [Test]
+    public void Run_RecursionThroughClassBody_CountsEachBodyAsOneCall()
+    {
+        // build(n) runs n + 1 calls and n class bodies, each inside the one before.
+        const string sourceCode = """
+                                  def build(n):
+                                      if n == 0:
+                                          return 0
+                                      class Level:
+                                          below = build(n - 1)
+                                      return Level.below
+                                  """;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                ChowEngine.Run($"{sourceCode}\nbuild(4)", settings: WithDepth(9)),
+                Is.EqualTo((ChowObject)0L));
+
+            // The ninth level is the last call.
+            var callError = Assert.Throws<RecursionException>(
+                () => ChowEngine.Run($"{sourceCode}\nbuild(4)", settings: WithDepth(8)));
+            Assert.That(
+                callError!.Message,
+                Is.EqualTo("RecursionError: maximum recursion depth of 8 exceeded on line 5"));
+
+            // The eighth is the last class body, and the error names the line of `class`.
+            var bodyError = Assert.Throws<RecursionException>(
+                () => ChowEngine.Run($"{sourceCode}\nbuild(4)", settings: WithDepth(7)));
+            Assert.That(
+                bodyError!.Message,
+                Is.EqualTo("RecursionError: maximum recursion depth of 7 exceeded on line 4"));
+        });
+    }
+
     #endregion
 
     #region Scope

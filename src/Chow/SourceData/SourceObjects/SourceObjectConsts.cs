@@ -26,6 +26,10 @@
         public const string ModuleDocVariable = "__doc__";
         public const string ModuleFileVariable = "__file__";
 
+        // What a class body sets before its own statements run
+        public const string ClassModuleAttribute = "__module__";
+        public const string QualifiedNameAttribute = "__qualname__";
+
         /// <summary>
         /// The <c>__name__</c> of the main script, and the module of a package that
         /// <c>python -m</c> runs.

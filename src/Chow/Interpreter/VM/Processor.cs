@@ -4,6 +4,7 @@ using Chow.Bytecode;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
 using Chow.SourceData;
+using Chow.StandardLibrary.BuiltIns;
 
 namespace Chow.Interpreter.VM
 {
@@ -12,7 +13,9 @@ namespace Chow.Interpreter.VM
         const bool GoToNextInstruction = true;
         const bool StayAtInstruction = false;
 
-        const string NoInitializerArityErrorFormat = "{0}() takes no arguments but {1} were given";
+        const string NoInitializerArityErrorFormat = "{0}() takes no arguments";
+        const string InitializerReturnErrorFormat = "__init__() should return None, not '{0}'";
+        const string ImmutableTypeErrorFormat = "cannot set '{0}' attribute of immutable type '{1}'";
 
         readonly CallStack _callStack;
         readonly ValueStack _valStack;
@@ -249,10 +252,21 @@ namespace Chow.Interpreter.VM
                         advance = StayAtInstruction;
                         break;
                     case OperationCode.PushNewSourceFunction:
-                        ExecutePushNewSourceFunction();
+                        ExecutePushNewSourceFunction(instr.Operand);
                         break;
-                    case OperationCode.PushNewSourceClass:
-                        ExecutePushNewSourceClass(instr.Operand);
+
+                    // A class body runs as a frame of its own. BeginClass enters it and BuildClass,
+                    // its last instruction, leaves it, so neither moves on to a next instruction.
+                    case OperationCode.BeginClass:
+                        ExecuteBeginClass(instr.Operand);
+                        advance = StayAtInstruction;
+                        break;
+                    case OperationCode.BuildClass:
+                        ExecuteBuildClass(instr.Operand);
+                        advance = StayAtInstruction;
+                        break;
+                    case OperationCode.PushClassBodyValue:
+                        ExecutePushClassBodyValue(instr.Operand);
                         break;
 
                     // -- Import Operations -----------------------------------------------------------
@@ -561,6 +575,22 @@ namespace Chow.Interpreter.VM
             _valStack.Push(value);
         }
 
+        // (CPython: LOAD_NAME) A name in a class body is the body's own if it has been assigned
+        // there, or else the module's, or else a built-in. The functions around the class aren't
+        // looked in.
+        void ExecutePushClassBodyValue(int operand)
+        {
+            var varName = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
+
+            if (!_callStack.TryGetModuleValue(varName, out var varValue)
+                && !_callStack.TryGetGlobal(varName, out varValue))
+            {
+                varValue = _callStack.GetBuiltIn(varName);
+            }
+
+            _valStack.Push(varValue);
+        }
+
         void ExecutePushGlobalValue(int operand)
         {
             var varName = _callStack.CurrentBytecodeChunk.GetVariableName(operand);
@@ -609,11 +639,59 @@ namespace Chow.Interpreter.VM
                     target.ToISourceObject().SetAttribute(attrName, value);
                     break;
                 default:
-                    throw new AttributeException(
-                        DataTypeNames.GetTypeName(target),
-                        attrName,
-                        _callStack.CurrentLineNum);
+                    throw CreateAttributeAssignmentError(target, attrName, value);
             }
+        }
+
+        // Kept out of ExecuteAssignAttribute, which runs for every assignment to a field. With these
+        // cases written there its two values stopped living in registers, and programs that use
+        // objects ran 3 to 4% slower on .NET 10 (measured 2026-12-28).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        RuntimeException CreateAttributeAssignmentError(SourceValue target, string attrName, SourceValue value)
+        {
+            // (CPython: type_setattro) A built-in type can't be changed.
+            if (target.DataType == DataType.BuiltIn && target.ToObject() is SourceBuiltInType builtInType)
+            {
+                return new DataTypeException(
+                    string.Format(ImmutableTypeErrorFormat, attrName, builtInType.Signature.Name));
+            }
+
+            // Only an instance of a class that a script made can be given another class.
+            if (attrName == TypeObjects.ClassAttribute)
+            {
+                return TypeObjects.CreateClassAssignmentError(value);
+            }
+
+            return new AttributeException(
+                DataTypeNames.GetTypeName(target),
+                attrName,
+                _callStack.CurrentLineNum);
+        }
+
+        // (CPython: object.__class__) Every value has a __class__, whatever other attributes its type
+        // has. For a type with none of its own this is the only attribute there is. A built-in type
+        // also has a name. Kept out of ExecutePushAttribute for the reason given above.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void PushOtherAttribute(SourceValue target, string attrName)
+        {
+            // A built-in function or method has no attributes of its own yet.
+            if (target.DataType == DataType.BuiltIn
+                && target.ToObject() is SourceBuiltInType builtInType
+                && builtInType.TryGetAttribute(attrName, out var attrValue))
+            {
+                _valStack.Push(attrValue);
+                return;
+            }
+
+            if (attrName != TypeObjects.ClassAttribute)
+            {
+                throw new AttributeException(
+                    DataTypeNames.GetTypeName(target),
+                    attrName,
+                    _callStack.CurrentLineNum);
+            }
+
+            _valStack.Push(TypeObjects.Of(target));
         }
 
         void ExecutePushAttribute(int operand)
@@ -665,10 +743,8 @@ namespace Chow.Interpreter.VM
                     // method table decides which names exist, so a frozenset has no add.
                     if (!target.ToISourceObject().TryGetMethod(attrName, out var method))
                     {
-                        throw new AttributeException(
-                            DataTypeNames.GetTypeName(target),
-                            attrName,
-                            _callStack.CurrentLineNum);
+                        PushOtherAttribute(target, attrName);
+                        break;
                     }
 
                     _valStack.Push(method);
@@ -678,10 +754,8 @@ namespace Chow.Interpreter.VM
                     _valStack.Push(target.ToISourceObject().GetAttribute(attrName));
                     break;
                 default:
-                    throw new AttributeException(
-                        DataTypeNames.GetTypeName(target),
-                        attrName,
-                        _callStack.CurrentLineNum);
+                    PushOtherAttribute(target, attrName);
+                    break;
             }
         }
 
@@ -1110,15 +1184,18 @@ namespace Chow.Interpreter.VM
             {
                 if (args.Length != 0)
                 {
-                    throw new DataTypeException(
-                        string.Format(NoInitializerArityErrorFormat, sourceClass.Name, args.Length));
+                    throw new DataTypeException(string.Format(NoInitializerArityErrorFormat, sourceClass.Name));
                 }
 
                 _valStack.Push(instance);
                 return GoToNextInstruction;
             }
 
-            PushClosureStackFrame(args.Length, initializer.Bind(instance), args);
+            // A method that is already bound keeps the object it was taken from.
+            PushClosureStackFrame(
+                args.Length,
+                initializer.HasReceiver ? initializer : initializer.Bind(instance),
+                args);
 
             // The constructor returns None, so the frame carries the instance forward as what this
             // call site evaluates to.
@@ -1130,13 +1207,30 @@ namespace Chow.Interpreter.VM
         {
             var completedFrame = _callStack.ExitFunctionCall();
 
-            if (!completedFrame.HasConstructionResult)
+            if (completedFrame.HasConstructionResult)
             {
-                return;
+                FinishConstruction(completedFrame);
+            }
+        }
+
+        // Kept out of ExecuteReturn, which runs for every return: the value handled here would cost
+        // each of them stack space that has to be cleared first.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void FinishConstruction(StackFrame completedFrame)
+        {
+            // `Point(1, 2)` evaluates to the instance itself, and __init__ may only return None.
+            var returned = _valStack.Pop();
+
+            if (returned.DataType != DataType.None)
+            {
+                // The caller has already moved past the call, which is the line CPython reports.
+                throw new DataTypeException(
+                    string.Format(InitializerReturnErrorFormat, DataTypeNames.GetTypeName(returned)))
+                {
+                    LineNumber = _callStack.PreviousLineNum
+                };
             }
 
-            // Discard what __init__ returned; `Point(1, 2)` evaluates to the instance itself.
-            _valStack.Pop();
             _valStack.Push(completedFrame.ConstructionResult);
         }
 
@@ -1165,30 +1259,67 @@ namespace Chow.Interpreter.VM
             _callStack.EnterFunctionCall(function);
         }
 
-        void ExecutePushNewSourceFunction()
+        void ExecutePushNewSourceFunction(int operand)
         {
             // Type guaranteed to be at top of stack
             var template = (FunctionDefinition)_valStack.Pop().ToObject();
-            var closure = template.MakeClosure(_callStack.CurrentScope);
+            var closure = template.MakeClosure(GetDeclarationScope(operand));
 
             _valStack.Push(new SourceValue(closure));
         }
 
-        void ExecutePushNewSourceClass(int classVarCount)
+        // The scope a function or class declared here can read from. A class body's own scope is
+        // passed over: its names are the class's attributes, and nothing declared in the body sees
+        // them as variables.
+        Scope GetDeclarationScope(int operand)
         {
-            // The definition is pushed last, so it sits above the class-variable values.
-            var template = (ClassDefinition)_valStack.Pop().ToObject();
+            return operand == ClassDefinition.DeclaredInClassBody
+                ? _callStack.CurrentScope.Parent
+                : _callStack.CurrentScope;
+        }
 
-            // Pop N values; reverse so declaration order is preserved.
-            var classVarValues = new SourceValue[classVarCount];
+        void ExecuteBeginClass(int operand)
+        {
+            var definition = (ClassDefinition)_valStack.Pop().ToObject();
 
-            for (var i = classVarCount - 1; i >= 0; i--)
+            // Checked while the class statement is still the current instruction, so the error
+            // reports its line. A class body counts as a call, as it does in CPython.
+            _callStack.ThrowIfRecursionLimitReached();
+
+            var enclosing = GetDeclarationScope(operand);
+
+            // Advance the caller's IP before pushing the frame, so that it goes on from the next
+            // instruction once BuildClass has left the class on the stack.
+            _callStack.MoveToNextInstruction();
+            _callStack.EnterClassBody(definition.BodyChunk, enclosing, definition.VariableCount);
+        }
+
+        void ExecuteBuildClass(int operand)
+        {
+            var name = _callStack.CurrentBytecodeChunk.ReadConstant(operand).ToString();
+            // The body's scope ends here and nothing else refers to it, so the class takes its
+            // variables as they are.
+            var bodyVariables = _callStack.CurrentScope.TakeVariables();
+
+            // (CPython: type_new) A body that sent its __module__ elsewhere, by declaring it global or
+            // nonlocal, still makes a class that has one.
+            if (!bodyVariables.ContainsKey(SourceObjectConsts.ClassModuleAttribute))
             {
-                classVarValues[i] = _valStack.Pop();
+                bodyVariables.Add(SourceObjectConsts.ClassModuleAttribute, GetModuleName());
             }
 
-            var sourceClass = template.MakeClass(_callStack.CurrentScope, classVarValues);
+            // Made while the body is still the current frame, so an error reports the class's line.
+            var sourceClass = SourceClass.FromBody(name, bodyVariables);
+
+            _callStack.ExitFunctionCall();
             _valStack.Push(new SourceValue(sourceClass));
+        }
+
+        SourceValue GetModuleName()
+        {
+            return _callStack.TryGetGlobal(SourceObjectConsts.ModuleNameVariable, out var moduleName)
+                ? moduleName
+                : _callStack.GetBuiltIn(SourceObjectConsts.ModuleNameVariable);
         }
 
         #endregion

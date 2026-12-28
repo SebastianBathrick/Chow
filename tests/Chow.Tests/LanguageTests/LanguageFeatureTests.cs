@@ -389,17 +389,24 @@ public class LanguageFeatureTests
             pass
         """,
 
-        // Class bodies hold methods and class variables only.
+        // Nor are several base classes.
         """
-        class Broken:
-            print("side effect")
+        class Animal:
+            pass
+
+        class Dog(Animal, Animal):
+            pass
         """,
 
-        // An assignment target with no name to bind on the class.
+        // Brackets with nothing in them are allowed, a comma alone isn't.
+        """
+        class Broken(,):
+            pass
+        """,
+
+        // A class needs a body.
         """
         class Broken:
-            values = [1]
-            values[0] = 2
         """
     ];
 

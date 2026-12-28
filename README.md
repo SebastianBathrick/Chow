@@ -83,11 +83,15 @@ The following is a list of features already implemented in Chow.
 - instance fields assigned through `self`
 - methods (`self` is an explicit first parameter, as in Python)
 - class-level variables, readable through the class or an instance
+- a class body runs as code: it can hold any statement, and sees names by Python's rules
+- private names: `__x` inside a class is stored as `_ClassName__x`
+- `type(x)` and `x.__class__` for every value, and `__name__`, `__qualname__`, `__module__` and
+  `__doc__` on classes
 - Not supported: inheritance, `super()`, decorators such as `@classmethod`/`@staticmethod`, and
   dunder dispatch (`__str__`, `__eq__`, `__len__`)
 
 ### Modules
-- import a.b as c, and from a import b as c, anywhere in the code except a class body
+- import a.b as c, and from a import b as c, anywhere in the code
 - Packages, packages in packages, and modules that import each other
 - A module's code runs once, the first time it is imported
 - Not supported: import *, relative imports, and Python's standard library
@@ -124,7 +128,7 @@ The following is a list of features already implemented in Chow.
 - Lists, ranges, strings, dicts, and dict views can all be reversed
 
 ### Built-in Functions
-- print, input, clear, len, abs, round, min, max, range, iter, next, reversed, and type
+- print, input, clear, len, abs, round, min, max, range, iter, next, reversed, type, and type
   constructors int, float, str, bool, list, dict, set, and frozenset.
 
 ## Getting Started
@@ -344,7 +348,7 @@ Both derive from `ChowException`, so catching it handles any Chow error. Each er
 
 ## Testing
 
-Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 18,000 random programs using dicts, sets, ints, floats, augmented assignment and modules, runs them through both, and requires the same results. More than 3,100 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
+Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 20,000 random programs using dicts, sets, ints, floats, augmented assignment, modules and classes, runs them through both, and requires the same results. More than 3,500 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
 
 ## Benchmarks
 

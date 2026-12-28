@@ -5,7 +5,14 @@ namespace Chow.Syntax
     /// <summary>Represents a function definition and body.</summary>
     sealed class FunctionNode : Node
     {
+        /// <summary>The function's name as written, which is its <c>__name__</c>.</summary>
         public string Name { get; }
+
+        /// <summary>
+        /// The variable the statement assigns. It differs from <see cref="Name"/> for a private
+        /// name declared inside a class.
+        /// </summary>
+        public string BindingName { get; }
 
         /// <summary>List containing each of the function's parameters (empty when none).</summary>
         public List<Node> Params { get; }
@@ -23,9 +30,11 @@ namespace Chow.Syntax
         /// </summary>
         public List<string> LocalNames { get; set; }
 
-        public FunctionNode(string name, List<Node> paramList, Node block, int line) : base(line)
+        public FunctionNode(string name, string bindingName, List<Node> paramList, Node block, int line)
+            : base(line)
         {
             Name = name;
+            BindingName = bindingName;
             Params = paramList;
             Block = block;
         }

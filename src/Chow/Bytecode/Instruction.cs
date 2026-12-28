@@ -8,7 +8,7 @@ namespace Chow.Bytecode
     /// </summary>
     readonly struct Instruction
     {
-        const int NoOperand = -1;
+        public const int NoOperand = -1;
 
         /// <summary>
         /// Additional information that may be required for specific instructions, such as the

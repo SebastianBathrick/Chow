@@ -15,7 +15,7 @@ public class SourceBuiltInTests
     static readonly string[] BuiltInNames =
     [
         "print", "input", "clear", "float", "str", "int", "bool", "list", "dict", "len", "abs", "round",
-        "min", "max", "range", "iter", "next", "reversed", "set", "frozenset"
+        "min", "max", "range", "iter", "next", "reversed", "set", "frozenset", "type"
     ];
 
     static readonly string[] ReceiverTypeNames = ["list", "dict", "dict_keys", "set", "frozenset"];

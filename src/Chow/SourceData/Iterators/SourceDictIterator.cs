@@ -12,8 +12,8 @@ namespace Chow.SourceData
         internal const string ChangedSizeError = "dictionary changed size during iteration";
         internal const int InvalidatedUsed = -1;
         const string KeysChangedError = "dictionary keys changed during iteration";
-        const string KeyIteratorTypeName = "dict_keyiterator";
-        const string ValueIteratorTypeName = "dict_valueiterator";
+        public const string KeyIteratorTypeName = "dict_keyiterator";
+        public const string ValueIteratorTypeName = "dict_valueiterator";
 
         readonly SourceDict _dict;
         readonly bool _yieldValues;

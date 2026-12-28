@@ -23,6 +23,7 @@ public partial class ModuleTests
     [TestCaseSource(nameof(FailureCases))]
     [TestCaseSource(nameof(ErrorCases))]
     [TestCaseSource(nameof(EqualityCases))]
+    [TestCaseSource(nameof(ClassCases))]
     public void Run_ScriptsAndModules_MatchesPython(string program, string expectedLog, string expectedErrors)
     {
         var scope = new ChowScope();
@@ -1706,6 +1707,349 @@ public partial class ModuleTests
             """,
             "[True, True, False, 'yes']",
             "");
+    }
+
+    // Imports in a class body, private names in imports, and classes that a module defines.
+    static IEnumerable<TestCaseData> ClassCases()
+    {
+        yield return Case(
+            "Class_Import",
+            """
+            #### module m
+            x = 1
+            def f():
+                return 2
+            #### script
+            class A:
+                import m
+                from m import x as y
+                from m import f
+                z = m.x + y
+            log = [A.m.x, A.y, A.z, A.f(), A().y, A().m.x]
+            """,
+            "[1, 1, 2, 2, 1, 1]",
+            "");
+
+        yield return Case(
+            "Class_ImportBindsNoGlobal",
+            """
+            #### module m
+            x = 1
+            #### script
+            class A:
+                import m
+            log = [A.m.x]
+            m
+            """,
+            "[1]",
+            "NameError: name 'm' is not defined");
+
+        yield return Case(
+            "Class_ImportAs",
+            """
+            #### package p
+            #### module p.sub
+            v = 7
+            #### script
+            class A:
+                import p.sub
+                import p.sub as s
+                w = p.sub.v + s.v
+            log = [A.w, A.p.sub.v, A.s.v]
+            """,
+            "[14, 7, 7]",
+            "");
+
+        yield return Case(
+            "Class_ImportRunsModuleOnce",
+            """
+            #### module m
+            log.append('ran m')
+            #### script
+            log = []
+            import m
+            m.log = log
+            #### script
+            class A:
+                import m
+            class B:
+                import m
+            log.append(A.m is B.m)
+            """,
+            "[]",
+            "NameError: name 'log' is not defined; NameError: name 'log' is not defined");
+
+        yield return Case(
+            "Class_ImportMissingModule",
+            """
+            #### module m
+            x = 1
+            #### script
+            log = []
+            class A:
+                log.append('before')
+                import missing
+                log.append('after')
+            #### script
+            log.append('next')
+            """,
+            "['before', 'next']",
+            "ModuleNotFoundError: No module named 'missing'; ");
+
+        yield return Case(
+            "Class_ImportInMethod",
+            """
+            #### module m
+            x = 1
+            #### script
+            class A:
+                def get(self):
+                    import m
+                    return m.x
+            log = [A().get()]
+            """,
+            "[1]",
+            "");
+
+        yield return Case(
+            "Class_ImportInIf",
+            """
+            #### module m
+            x = 1
+            #### module n
+            x = 2
+            #### script
+            flag = False
+            class A:
+                if flag:
+                    import m as chosen
+                else:
+                    import n as chosen
+            log = [A.chosen.x]
+            """,
+            "[2]",
+            "");
+
+        yield return Case(
+            "Class_ImportGlobalDeclared",
+            """
+            #### module m
+            x = 1
+            #### script
+            class A:
+                global m
+                import m
+            log = [m.x]
+            A().m
+            """,
+            "[1]",
+            "AttributeError: 'A' object has no attribute 'm'");
+
+        yield return Case(
+            "Class_PrivateImport",
+            """
+            #### module _A__mod
+            v = 'mangled'
+            #### module __mod
+            v = 'plain'
+            #### script
+            class A:
+                import __mod
+                w = __mod.v
+            log = [A.w, A._A__mod.v]
+            """,
+            "['mangled', 'mangled']",
+            "");
+
+        yield return Case(
+            "Class_PrivateImportOfPackage",
+            """
+            #### package __pk
+            #### module __pk.sub
+            v = 1
+            #### script
+            class A:
+                import __pk.sub
+                w = __pk.sub.v
+            log = [A.w, A._A__pk.sub.v]
+            """,
+            "[1, 1]",
+            "");
+
+        yield return Case(
+            "Class_PrivateImportAlias",
+            """
+            #### package p
+            #### module p.sub
+            v = 3
+            #### script
+            class A:
+                import p.sub as __al
+                w = __al.v
+            log = [A.w, A._A__al.v]
+            """,
+            "[3, 3]",
+            "");
+
+        yield return Case(
+            "Class_PrivateFromImport",
+            """
+            #### module _A__m2
+            _A__x = 'mangled attr'
+            __x = 'plain attr'
+            #### module __m2
+            __x = 'plain module'
+            #### script
+            class A:
+                from __m2 import __x as __y
+                from __m2 import __x
+            log = [A._A__y, A._A__x]
+            """,
+            "['mangled attr', 'mangled attr']",
+            "");
+
+        yield return Case(
+            "Class_PrivateFromImportInMethod",
+            """
+            #### module _A__m2
+            _A__x = 'mangled attr'
+            #### script
+            class A:
+                def get(self):
+                    from __m2 import __x
+                    return __x
+            log = [A().get()]
+            """,
+            "['mangled attr']",
+            "");
+
+        yield return Case(
+            "Class_ModuleNameOfClassInModule",
+            """
+            #### module m
+            class C:
+                n = __name__
+                def who(self):
+                    return __name__
+            #### script
+            import m
+            log = [m.C.__module__, m.C.n, m.C().who(), m.C.__qualname__, m.C.__name__]
+            """,
+            "['m', 'm', 'm', 'C', 'C']",
+            "");
+
+        yield return Case(
+            "Class_ClassInModuleReadsModuleGlobals",
+            """
+            #### module m
+            base = 10
+            class C:
+                v = base + 1
+                def get(self):
+                    return base + 2
+            #### script
+            base = 100
+            from m import C
+            log = [C.v, C().get()]
+            """,
+            "[11, 12]",
+            "");
+
+        yield return Case(
+            "Class_TypeOfModule",
+            """
+            #### module m
+            x = 1
+            #### package p
+            #### script
+            import m
+            import p
+            log = [type(m).__name__, type(m) is type(p), m.__class__ is type(m), str(type(m))]
+            """,
+            "['module', True, True, \"<class 'module'>\"]",
+            "");
+
+        yield return Case(
+            "Class_ModuleClassCannotBeAssigned",
+            """
+            #### module m
+            x = 1
+            #### script
+            import m
+            m.__class__ = 5
+            """,
+            "",
+            "TypeError: __class__ must be set to a class, not 'int' object");
+
+        yield return Case(
+            "Class_ModuleTypeCannotBeCalled",
+            """
+            #### module m
+            x = 1
+            #### script
+            import m
+            log = [type(m).__name__]
+            """,
+            "['module']",
+            "");
+
+        yield return Case(
+            "Class_FromImportOfModuleClass",
+            """
+            #### module m
+            x = 1
+            #### package p
+            #### script
+            from m import __class__ as t
+            import m
+            from p import __class__ as u
+            log = [t is type(m), t.__name__, u is t]
+            """,
+            "[True, 'module', True]",
+            "");
+
+        yield return Case(
+            "Class_ModuleClassBeforeItsVariable",
+            """
+            #### module m
+            __class__ = 5
+            #### script
+            import m
+            from m import __class__ as t
+            log = [m.__class__ is type(m), t is type(m), t.__name__]
+            """,
+            "[True, True, 'module']",
+            "");
+
+        yield return Case(
+            "Class_ModuleClassAssignedAClass",
+            """
+            #### module m
+            x = 1
+            #### script
+            import m
+            class A:
+                pass
+            log = []
+            m.__class__ = A
+            """,
+            "[]",
+            "TypeError: __class__ assignment only supported for mutable types or ModuleType subclasses");
+
+        yield return Case(
+            "Class_ModuleOtherAttributeAssigned",
+            """
+            #### module m
+            x = 1
+            #### script
+            import m
+            m.__klass__ = 5
+            m._class__x = 6
+            log = [m.__klass__, m._class__x, m.x]
+            """,
+            "[5, 6, 1]",
+            "");
+
     }
 
     #endregion

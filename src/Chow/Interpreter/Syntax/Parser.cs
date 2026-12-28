@@ -15,10 +15,9 @@ namespace Chow.Interpreter.Syntax
     {
         const int ModuleNodeLineNumber = 1;
 
-        // SyntaxException renders these as "expected '<text>'", so both read as the thing the parser
+        // SyntaxException renders this as "expected '<text>'", so it reads as the thing the parser
         // wanted to find in place of what it got.
         const string ClassInheritanceUnsupported = "a colon; class inheritance is not supported";
-        const string ClassMemberExpected = "def, pass, or a class variable assignment";
 
         const string InvalidSyntax = "invalid syntax";
         const string BlockColonExpected = "expected ':'";
@@ -31,8 +30,15 @@ namespace Chow.Interpreter.Syntax
         // Joins the names of a dotted module name, such as game.player.
         const char ModuleNameSeparator = '.';
 
+        // What a private name starts with, and what a name ends with to be left as it is.
+        const string PrivatePrefix = "__";
+
         readonly ITokenStream _tokens;
         readonly HashSet<string> _names;
+
+        // The name of the class whose body is being parsed, at any depth: the innermost one. Null
+        // outside a class.
+        string _privateName;
 
         /// <summary>Initializes a new instance with the tokens it will analyze.</summary>
         /// <param name="tokens">
@@ -46,6 +52,12 @@ namespace Chow.Interpreter.Syntax
         {
             _tokens = tokens;
             _names = names;
+        }
+
+        // For an expression inside an f-string, which belongs to the class the string is in.
+        Parser(ITokenStream tokens, HashSet<string> names, string privateName) : this(tokens, names)
+        {
+            _privateName = privateName;
         }
 
         /// <summary>
@@ -159,68 +171,57 @@ namespace Chow.Interpreter.Syntax
 
             var className = _tokens.ConsumeMatch(TokenType.Name).Lexeme;
 
-            // Rejected by name so `class Dog(Animal):` reports the unsupported feature instead of
-            // failing on the parenthesis as an unexpected token.
-            if (_tokens.IsMatch(TokenType.SymbolLeftParen))
+            // `class Dog():` names no base class. One that does is rejected by name, so that
+            // `class Dog(Animal):` reports the unsupported feature and not an unexpected token.
+            if (_tokens.TryConsumeMatch(TokenType.SymbolLeftParen)
+                && !_tokens.TryConsumeMatch(TokenType.SymbolRightParen))
             {
                 throw new SyntaxException(ClassInheritanceUnsupported, lineNum);
             }
 
-            return ParseClassBody(className, lineNum);
+            // The class's own name belongs to the code around it, so the class around this one
+            // decides how it is mangled.
+            var bindingName = Mangle(className);
+            var outerPrivateName = _privateName;
+
+            _privateName = className;
+            var body = (BlockNode)ParseBlock();
+            _privateName = outerPrivateName;
+
+            return new ClassNode(className, bindingName, body, lineNum);
         }
 
-        /// <summary>
-        /// Parses an indented class body. Shares the colon/newline/indent/dedent framing with
-        /// <see cref="ParseBlock"/>, but accepts only the member kinds a class is built from, so
-        /// anything else is reported here rather than compiling into a class that silently drops it.
-        /// </summary>
-        Node ParseClassBody(string className, int lineNum)
+        // (CPython: _Py_Mangle) Inside a class, a name that starts with two underscores and doesn't
+        // end with two is private to the class: `__x` in class A stands for `_A__x` wherever it is
+        // written, as a variable, an attribute, a parameter or an imported name.
+        string Mangle(string name)
         {
-            ConsumeBlockColon(isOnlyColonAllowed: false);
-            _tokens.ConsumeMatch(TokenType.Newline);
-            _tokens.ConsumeMatch(TokenType.Indent);
-
-            var methods = new List<FunctionNode>();
-            var classVariables = new List<AssignStatementNode>();
-
-            while (!_tokens.TryConsumeMatch(TokenType.Dedent))
+            if (_privateName == null
+                || !name.StartsWith(PrivatePrefix, StringComparison.Ordinal)
+                || name.EndsWith(PrivatePrefix, StringComparison.Ordinal)
+                || name.IndexOf(ModuleNameSeparator) >= 0)
             {
-                if (_tokens.TryConsumeMatch(TokenType.Newline))
-                {
-                    continue;
-                }
-
-                var memberLineNum = _tokens.LineNumber;
-
-                switch (_tokens.PeekType())
-                {
-                    case TokenType.KeywordDef:
-                        methods.Add((FunctionNode)ParseFunctionDefinition(memberLineNum));
-                        break;
-
-                    case TokenType.KeywordPass:
-                        _tokens.Consume();
-                        break;
-
-                    case TokenType.Name:
-                        classVariables.Add(ParseClassVariable(memberLineNum));
-                        break;
-
-                    default:
-                        throw new SyntaxException(ClassMemberExpected, memberLineNum);
-                }
+                return name;
             }
 
-            return new ClassNode(className, methods, classVariables, lineNum);
-        }
+            var classNameStart = 0;
 
-        // Narrows a class-body statement to a plain `name = expression`. Subscript and attribute
-        // targets parse as assignments too, but have no name to bind on the class.
-        AssignStatementNode ParseClassVariable(int lineNum)
-        {
-            return ParseAssignStatement(lineNum) is AssignStatementNode classVariable
-                ? classVariable
-                : throw new SyntaxException(ClassMemberExpected, lineNum);
+            while (classNameStart < _privateName.Length && _privateName[classNameStart] == '_')
+            {
+                classNameStart++;
+            }
+
+            // A class whose name is only underscores mangles nothing.
+            if (classNameStart == _privateName.Length)
+            {
+                return name;
+            }
+
+            var mangledName = "_" + _privateName.Substring(classNameStart) + name;
+
+            // CPython interns the name it makes, as it does every name in the program.
+            _names.Add(mangledName);
+            return mangledName;
         }
 
         Node ParseAssignStatement(int lineNum)
@@ -341,13 +342,14 @@ namespace Chow.Interpreter.Syntax
                 ParseCommaSeparatedElements(() =>
                 {
                     var paramToken = _tokens.ConsumeMatch(TokenType.Name);
-                    paramList.Add(new NameNode(paramToken.Lexeme, paramToken.LineNumber));
+                    paramList.Add(new NameNode(Mangle(paramToken.Lexeme), paramToken.LineNumber));
                 });
             }
 
             _tokens.ConsumeMatch(TokenType.SymbolRightParen);
             return new FunctionNode(
                 functionName,
+                Mangle(functionName),
                 paramList,
                 ParseBlock(isOnlyColonAllowed: true),
                 lineNum);
@@ -391,7 +393,7 @@ namespace Chow.Interpreter.Syntax
             _tokens.Consume();
 
             var targetName = _tokens.ConsumeMatch(TokenType.Name).Lexeme;
-            var target = new NameNode(targetName, lineNum);
+            var target = new NameNode(Mangle(targetName), lineNum);
 
             _tokens.ConsumeMatch(TokenType.KeywordIn);
 
@@ -446,13 +448,15 @@ namespace Chow.Interpreter.Syntax
         Node ParseGlobalDeclaration(int lineNum)
         {
             _tokens.Consume();
-            return new GlobalNode(ParseDeclarationNameList(), lineNum);
+            var writtenNames = ParseDeclarationNameList();
+            return new GlobalNode(MangleNames(writtenNames), writtenNames, lineNum);
         }
 
         Node ParseNonlocalDeclaration(int lineNum)
         {
             _tokens.Consume();
-            return new NonLocalNode(ParseDeclarationNameList(), lineNum);
+            var writtenNames = ParseDeclarationNameList();
+            return new NonLocalNode(MangleNames(writtenNames), writtenNames, lineNum);
         }
 
         Node ParseImportStatement(int lineNum)
@@ -468,7 +472,7 @@ namespace Chow.Interpreter.Syntax
 
                 // `import a.b` assigns the outermost module, so the rest is reached as a.b, while
                 // `import a.b as c` assigns the module that was asked for.
-                modules.Add(new ImportedName(moduleName, alias, alias ?? firstName));
+                modules.Add(new ImportedName(moduleName, moduleName, alias, Mangle(alias ?? firstName)));
             } while (_tokens.TryConsumeMatch(TokenType.SymbolComma));
 
             ThrowIfNotAtEndOfStatement();
@@ -510,7 +514,9 @@ namespace Chow.Interpreter.Syntax
 
                 var name = ConsumeImportToken(TokenType.Name).Lexeme;
                 var alias = ParseImportAlias();
-                names.Add(new ImportedName(name, alias, alias ?? name));
+                // (CPython: compiler_from_import) The attribute's name is mangled. The name in the
+                // list that decides which modules to load isn't.
+                names.Add(new ImportedName(name, Mangle(name), alias, Mangle(alias ?? name)));
             } while (_tokens.TryConsumeMatch(TokenType.SymbolComma));
 
             if (isBracketed)
@@ -532,6 +538,9 @@ namespace Chow.Interpreter.Syntax
             {
                 moduleName += ModuleNameSeparator + ConsumeImportToken(TokenType.Name).Lexeme;
             }
+
+            // A private name with no package in front of it is mangled, here as anywhere.
+            moduleName = Mangle(moduleName);
 
             // CPython interns the full name along with every other name in the program, which can change
             // the order of a set literal that holds the same string.
@@ -608,7 +617,7 @@ namespace Chow.Interpreter.Syntax
             {
                 case TokenType.Name:
                     var idToken = _tokens.Consume();
-                    return new NameNode(idToken.Lexeme, idToken.LineNumber);
+                    return new NameNode(Mangle(idToken.Lexeme), idToken.LineNumber);
 
                 case TokenType.LiteralInt:
                 case TokenType.LiteralFloat:
@@ -826,7 +835,7 @@ namespace Chow.Interpreter.Syntax
             var lineNum = _tokens.ConsumeMatch(TokenType.SymbolDot).LineNumber;
             var nameToken = _tokens.ConsumeMatch(TokenType.Name);
 
-            return new AttributeAccessNode(target, nameToken.Lexeme, lineNum);
+            return new AttributeAccessNode(target, Mangle(nameToken.Lexeme), lineNum);
         }
 
         Node ParseInvokeTail(Node callNameNode)
@@ -904,7 +913,7 @@ namespace Chow.Interpreter.Syntax
                         _names)
                     .TokenizeSourceCode();
 
-                var subParser = new Parser(subTokens, _names);
+                var subParser = new Parser(subTokens, _names, _privateName);
                 var exprNode = subParser.ParseSingleExpression();
 
                 exprParts.Add(exprNode);
@@ -1028,6 +1037,31 @@ namespace Chow.Interpreter.Syntax
                 names.Add(_tokens.ConsumeMatch(TokenType.Name).Lexeme));
 
             return names;
+        }
+
+        // The names a declaration stands for. The same list unless one of them is private.
+        List<string> MangleNames(List<string> writtenNames)
+        {
+            List<string> names = null;
+
+            for (var i = 0; i < writtenNames.Count; i++)
+            {
+                var name = Mangle(writtenNames[i]);
+
+                if (names == null)
+                {
+                    if (name == writtenNames[i])
+                    {
+                        continue;
+                    }
+
+                    names = new List<string>(writtenNames);
+                }
+
+                names[i] = name;
+            }
+
+            return names ?? writtenNames;
         }
 
         /// <summary>Parses one or more comma-separated elements.</summary>

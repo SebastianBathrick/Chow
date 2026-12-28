@@ -1,6 +1,7 @@
 using System;
 using Chow.Bytecode;
 using Chow.Interpreter.Exceptions;
+using Chow.StandardLibrary.BuiltIns;
 
 namespace Chow.SourceData
 {
@@ -12,7 +13,7 @@ namespace Chow.SourceData
     sealed class SourceScope : SourceObject
     {
         const char ModuleNameSeparator = '.';
-        const string ModuleTypeName = "module";
+        public const string ModuleTypeName = "module";
 
         // An attribute error raised here has no instruction to take a line number from. The Processor
         // adds it.
@@ -234,13 +235,32 @@ namespace Chow.SourceData
 
         public override SourceValue GetAttribute(SourceValue name)
         {
-            return TryGetAttribute(name.ToString(), out var value)
+            var attrName = name.ToString();
+
+            return TryGetAttribute(attrName, out var value)
                 ? value
-                : throw CreateMissingAttributeError(name.ToString());
+                : throw CreateMissingAttributeError(attrName);
+        }
+
+        // Checked by length and first character before the text is compared, because every read and
+        // assignment of a module's attribute asks.
+        static bool IsClassAttribute(string attrName)
+        {
+            return attrName.Length == TypeObjects.ClassAttribute.Length
+                && attrName[0] == '_'
+                && attrName == TypeObjects.ClassAttribute;
         }
 
         public bool TryGetAttribute(string name, out SourceValue value)
         {
+            // (CPython: object.__class__) A module's type comes before its variables, as it does for
+            // a class. `from m import __class__` reads it here too.
+            if (IsClassAttribute(name))
+            {
+                value = TypeObjects.Of(new SourceValue(this));
+                return true;
+            }
+
             if (IsModule)
             {
                 return InternalInternalScope.TryGetVariableValue(name, out value);
@@ -252,12 +272,20 @@ namespace Chow.SourceData
 
         public override void SetAttribute(SourceValue name, SourceValue value)
         {
-            if (!IsModule)
+            var attrName = name.ToString();
+
+            // Only an instance of a class that a script made can be given another class.
+            if (IsClassAttribute(attrName))
             {
-                throw CreateMissingAttributeError(name.ToString());
+                throw TypeObjects.CreateClassAssignmentError(value);
             }
 
-            InternalInternalScope.AssignVariableValue(name.ToString(), ref value);
+            if (!IsModule)
+            {
+                throw CreateMissingAttributeError(attrName);
+            }
+
+            InternalInternalScope.AssignVariableValue(attrName, ref value);
         }
 
         // Worded as CPython's module_getattro words it.

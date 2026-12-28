@@ -6,8 +6,8 @@ namespace Chow.SourceData
     /// </summary>
     sealed class SourceStringIterator : SourceIterator
     {
-        const string AsciiIteratorTypeName = "str_ascii_iterator";
-        const string IteratorTypeName = "str_iterator";
+        public const string AsciiIteratorTypeName = "str_ascii_iterator";
+        public const string IteratorTypeName = "str_iterator";
         const char LastAsciiChar = '\x7f';
 
         readonly string _source;

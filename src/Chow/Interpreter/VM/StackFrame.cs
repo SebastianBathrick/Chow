@@ -37,6 +37,8 @@ namespace Chow.Interpreter.VM
         /// <summary>Source line number associated with the current instruction.</summary>
         public int CurrentLineNum => BytecodeChunk.GetLineIndex(_instrIdx);
 
+        public int PreviousLineNum => BytecodeChunk.GetLineIndex(_instrIdx - 1);
+
         /// <summary>
         /// The value the call site yields instead of this frame's return value. Set when the frame
         /// is a constructor call: <c>__init__</c> returns None, but <c>Point(1, 2)</c> must evaluate

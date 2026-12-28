@@ -6,9 +6,17 @@ namespace Chow.Syntax
     {
         public List<string> VariableNames { get; }
 
-        public GlobalNode(List<string> varNames, int line) : base(line)
+        /// <summary>
+        /// The names as the source spells them, which an error about the declaration's place shows.
+        /// Differs from <see cref="VariableNames"/> only for a private name in a class, and is the
+        /// same list when the statement has none.
+        /// </summary>
+        public List<string> WrittenNames { get; }
+
+        public GlobalNode(List<string> varNames, List<string> writtenNames, int line) : base(line)
         {
             VariableNames = varNames;
+            WrittenNames = writtenNames;
         }
     }
 }

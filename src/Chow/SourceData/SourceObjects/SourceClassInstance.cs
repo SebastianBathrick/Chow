@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Chow.Interpreter.Exceptions;
+using Chow.StandardLibrary.BuiltIns;
 
 namespace Chow.SourceData
 {
@@ -21,7 +23,7 @@ namespace Chow.SourceData
         public override DataType Type => DataType.Instance;
 
         /// <summary>The class this instance was constructed from.</summary>
-        public SourceClass Class { get; }
+        public SourceClass Class { get; private set; }
 
         /// <summary>
         /// The name reported in error messages. Instances report their class, as in Python, so a
@@ -47,16 +49,33 @@ namespace Chow.SourceData
                 return true;
             }
 
-            if (!Class.TryGetAttribute(name, out var classAttribute))
+            if (!Class.TryGetOwnAttribute(name, out var classAttribute))
             {
-                return false;
+                return TryGetClass(name, out value);
             }
 
             // Bound fresh on every access rather than cached, because class attributes stay mutable
             // after the class is built — a cached binding would survive a later rebind of the name.
-            value = classAttribute.ToObject() is SourceFunction method
+            // A method that is already bound keeps the object it was taken from.
+            value = classAttribute.ToObject() is SourceFunction method && !method.HasReceiver
                 ? new SourceValue(method.Bind(new SourceValue(this))) : classAttribute;
 
+            return true;
+        }
+
+        // (CPython: object.__class__) Looked for last, so a class with an attribute of its own called
+        // __class__ shows that one. In a method of its own so that the lookups before it, which every
+        // read of a field or method runs, don't pay for the value it makes.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        bool TryGetClass(string name, out SourceValue value)
+        {
+            if (name != TypeObjects.ClassAttribute)
+            {
+                value = default(SourceValue);
+                return false;
+            }
+
+            value = new SourceValue(Class);
             return true;
         }
 
@@ -71,9 +90,39 @@ namespace Chow.SourceData
 
         public override void SetAttribute(SourceValue name, SourceValue value)
         {
-            // Writes always land on the instance, so assigning a name a class variable already holds
-            // shadows it here and leaves the class untouched.
-            _fields[name.ToString()] = value;
+            var attrName = name.ToString();
+
+            // Checked by length and first character before the text is compared, because every
+            // assignment to a field comes through here.
+            if (attrName.Length == TypeObjects.ClassAttribute.Length
+                && attrName[0] == '_'
+                && TrySetClass(attrName, value))
+            {
+                return;
+            }
+
+            // Any other write lands on the instance, so assigning a name a class variable already
+            // holds shadows it here and leaves the class untouched.
+            _fields[attrName] = value;
+        }
+
+        // (CPython: object_set_class) Assigning __class__ makes the object an instance of another
+        // class, unless its class has an attribute of that name.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        bool TrySetClass(string attrName, SourceValue value)
+        {
+            if (attrName != TypeObjects.ClassAttribute || Class.TryGetOwnAttribute(attrName, out _))
+            {
+                return false;
+            }
+
+            if (value.DataType != DataType.Class)
+            {
+                throw TypeObjects.CreateClassAssignmentError(value);
+            }
+
+            Class = (SourceClass)value.ToObject();
+            return true;
         }
 
         public override List<string> Directory
@@ -96,7 +145,7 @@ namespace Chow.SourceData
 
         public override string ToRepresentation()
         {
-            return string.Format(RepresentationFormat, Class.Name);
+            return string.Format(RepresentationFormat, Class.QualifiedName);
         }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Chow.Interpreter.Compilation;
 using Chow.Interpreter.Exceptions;
+using Chow.SourceData;
 using Chow.Syntax;
 
 namespace Chow.Interpreter.Semantics
@@ -13,16 +14,32 @@ namespace Chow.Interpreter.Semantics
     /// <see cref="Compiler"/> can emit the correct opcode without performing scope analysis itself.
     /// <para>
     /// Validates Python-compatible <c>global</c>/<c>nonlocal</c> rules and raises
-    /// <see cref="SemanticException"/> on any violation. Each function scope is processed in two phases:
-    /// a pre-scan that collects bindings, uses, and declarations; followed by an annotation pass
-    /// that stamps <see cref="ScopeType"/> values and recursively analyzes nested function bodies.
-    /// Each <see cref="FunctionNode"/> is also given the list of names local to it.
+    /// <see cref="SemanticException"/> on any violation. The work is done in two phases, as in
+    /// CPython's symbol table: a pre-scan of every scope in the program that collects bindings, uses
+    /// and declarations; followed, scope by scope from the module inwards, by the rest of the
+    /// validation and an annotation pass that stamps <see cref="ScopeType"/> values.
+    /// Each <see cref="FunctionNode"/> is also given the list of names local to it, and each
+    /// <see cref="ClassNode"/> the names its body binds.
     /// </para>
     /// </summary>
     sealed class SemanticAnalyzer
     {
+        // What a class body reads and assigns before its own statements run.
+        static readonly string[] ImplicitClassNames =
+        {
+            SourceObjectConsts.ModuleNameVariable,
+            SourceObjectConsts.ClassModuleAttribute,
+            SourceObjectConsts.QualifiedNameAttribute,
+            SourceObjectConsts.ModuleDocVariable
+        };
+
         readonly ModuleNode _root;
         readonly Stack<ScopeFrame> _scopes;
+
+        // The first declaration in the program that follows an assignment or use of its name, or
+        // names a parameter. No message when every declaration is in order.
+        string _declarationOrderMessage;
+        int _declarationOrderLine;
 
         #region Primary Methods
 
@@ -39,46 +56,179 @@ namespace Chow.Interpreter.Semantics
 
         public void Analyze()
         {
-            AnalyzeModule(_root);
+            var block = (BlockNode)_root.Block;
+            var frame = ScopeFrame.NewModule();
+
+            // (CPython: symtable_visit_stmt, then symtable_analyze) Every scope is scanned before
+            // any is checked further: CPython reports a declaration that follows an assignment or a
+            // use ahead of every other declaration error, wherever in the program each one is.
+            Scan(frame, block);
+
+            if (_declarationOrderMessage != null)
+            {
+                throw new SemanticException(_declarationOrderMessage, _declarationOrderLine);
+            }
+
+            AnalyzeModule(frame, block);
         }
 
         #endregion
 
         #region Per-Scope Analysis
 
-        void AnalyzeModule(ModuleNode root)
+        // Scans one scope and, as it meets them, the scopes declared inside it. Each of those
+        // frames is kept by the frame around it, where the analysis that follows finds it again.
+        void Scan(ScopeFrame frame, Node body)
         {
-            var frame = ScopeFrame.NewModule();
+            _scopes.Push(frame);
+            PreScan(body);
+            _scopes.Pop();
+
+            NoteDeclarationOrderError(frame);
+        }
+
+        void AnalyzeModule(ScopeFrame frame, BlockNode block)
+        {
             _scopes.Push(frame);
 
-            var block = (BlockNode)root.Block;
-
-            foreach (var stmt in block.Statements)
-            {
-                PreScan(stmt);
-            }
-
             ValidateScope();
-
-            foreach (var stmt in block.Statements)
-            {
-                Annotate(stmt);
-            }
+            Annotate(block);
 
             _scopes.Pop();
         }
 
         void AnalyzeFunction(FunctionNode funcNode)
         {
-            var frame = ScopeFrame.NewFunction(funcNode);
+            var frame = Current.TakeNestedScope(funcNode);
             _scopes.Push(frame);
 
-            PreScan(funcNode.Block);
             ValidateScope();
             funcNode.LocalNames = CollectLocalNames(funcNode, frame);
             Annotate(funcNode.Block);
 
             _scopes.Pop();
+        }
+
+        // A class body is a scope of its own. Its names become the class's attributes, and no
+        // function or class inside it can see them.
+        void AnalyzeClass(ClassNode classNode)
+        {
+            var frame = Current.TakeNestedScope(classNode);
+            _scopes.Push(frame);
+
+            ValidateScope();
+            classNode.LocalNames = CollectClassLocalNames(frame);
+            classNode.ImplicitNameScopes = ResolveImplicitClassNames(frame);
+            Annotate(classNode.Body);
+
+            _scopes.Pop();
+        }
+
+        // (CPython: compiler_class, compiler_nameop) A class body reads __name__ and assigns
+        // __module__, __qualname__ and __doc__ without the source saying so, and each goes where the
+        // body's own mention of that name would go. Call with the class's scope current.
+        Dictionary<string, ScopeType> ResolveImplicitClassNames(ScopeFrame frame)
+        {
+            Dictionary<string, ScopeType> scopes = null;
+
+            foreach (var name in ImplicitClassNames)
+            {
+                ScopeType scope;
+
+                if (frame.GlobalDeclarations.ContainsKey(name))
+                {
+                    scope = ScopeType.Global;
+                }
+                else if (frame.NonlocalDeclarations.ContainsKey(name) || IsFreeInClass(frame, name))
+                {
+                    scope = ScopeType.NonLocal;
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (scopes == null)
+                {
+                    scopes = new Dictionary<string, ScopeType>();
+                }
+
+                scopes.Add(name, scope);
+            }
+
+            return scopes;
+        }
+
+        // (CPython: analyze_block) True for a name that belongs to a function around the class and
+        // is read in the class body or in a function or class inside it. Call with the class's scope
+        // current. The enclosing function is asked first: it hardly ever has a variable of one of
+        // these names, and then the scopes inside the class needn't be looked at.
+        bool IsFreeInClass(ScopeFrame frame, string name)
+        {
+            return !frame.Bindings.ContainsKey(name)
+                && HasEnclosingFunctionBinding(name)
+                && (frame.Uses.ContainsKey(name) || IsFreeInNestedScope(frame, name));
+        }
+
+        static bool IsFreeInNestedScope(ScopeFrame frame, string name)
+        {
+            if (frame.NestedScopes == null)
+            {
+                return false;
+            }
+
+            foreach (var nested in frame.NestedScopes)
+            {
+                if (IsFreeIn(nested, name))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // True if `name` in this scope, or in a scope inside it, stands for a variable of a function
+        // further out.
+        static bool IsFreeIn(ScopeFrame frame, string name)
+        {
+            if (frame.NonlocalDeclarations.ContainsKey(name))
+            {
+                return true;
+            }
+
+            var isDeclaredGlobal = frame.GlobalDeclarations.ContainsKey(name);
+
+            if (frame.IsClass)
+            {
+                // What a class binds or declares global is its own business: the scopes inside it
+                // still look past it.
+                var isReadHere = !isDeclaredGlobal && !frame.Bindings.ContainsKey(name) && frame.Uses.ContainsKey(name);
+
+                return isReadHere || IsFreeInNestedScope(frame, name);
+            }
+
+            if (isDeclaredGlobal || frame.Parameters.Contains(name) || frame.Bindings.ContainsKey(name))
+            {
+                return false;
+            }
+
+            return frame.Uses.ContainsKey(name) || IsFreeInNestedScope(frame, name);
+        }
+
+        static HashSet<string> CollectClassLocalNames(ScopeFrame frame)
+        {
+            var localNames = new HashSet<string>();
+
+            foreach (var name in frame.Bindings.Keys)
+            {
+                if (!frame.GlobalDeclarations.ContainsKey(name) && !frame.NonlocalDeclarations.ContainsKey(name))
+                {
+                    localNames.Add(name);
+                }
+            }
+
+            return localNames;
         }
 
         // A name is local to the function that binds it, unless that function declares it global or
@@ -114,8 +264,8 @@ namespace Chow.Interpreter.Semantics
         #region Pre-Scan Pass
 
         // Walks the current scope's AST and collects bindings, uses, and declarations into the
-        // top scope frame. Nested function bodies are NOT recursed into here (their def-name
-        // binding is recorded as a binding of the current scope, but their interior is opaque).
+        // top scope frame. The name of a nested function or class is recorded as a binding of the
+        // current scope, and its body is scanned into a frame of its own.
         void PreScan(Node node)
         {
             if (node == null)
@@ -153,20 +303,15 @@ namespace Chow.Interpreter.Semantics
                     break;
 
                 case FunctionNode funcNode:
-                    // The def-name binding belongs to the current scope; the body is opaque to this pre-scan.
-                    RecordBinding(funcNode.Name, funcNode.LineNumber);
+                    // The def-name binding belongs to the current scope; the body is a scope of its own.
+                    RecordBinding(funcNode.BindingName, funcNode.LineNumber);
+                    ScanNestedScope(ScopeFrame.NewFunction(funcNode), funcNode.Block);
                     break;
 
                 case ClassNode classNode:
-                    // Class-variable initializers are evaluated in this scope, so their expressions
-                    // take part in its name resolution. The variable names themselves are class
-                    // attributes, not bindings here. Method bodies are opaque, as with FunctionNode.
-                    foreach (var classVariable in classNode.ClassVariables)
-                    {
-                        PreScan(classVariable.Expression);
-                    }
-
-                    RecordBinding(classNode.ClassName, classNode.LineNumber);
+                    // As with FunctionNode.
+                    RecordBinding(classNode.BindingName, classNode.LineNumber);
+                    ScanNestedScope(ScopeFrame.NewClass(classNode), classNode.Body);
                     break;
 
                 case NameNode nameNode:
@@ -174,27 +319,20 @@ namespace Chow.Interpreter.Semantics
                     break;
 
                 case GlobalNode globalNode:
-                    foreach (var name in globalNode.VariableNames)
-                    {
-                        RecordGlobalDecl(name, globalNode.LineNumber);
-                    }
-
+                    RecordDeclarations(globalNode.VariableNames, globalNode.WrittenNames, globalNode.LineNumber, true);
                     break;
 
                 case NonLocalNode nonlocalNode:
-                    foreach (var name in nonlocalNode.VariableNames)
-                    {
-                        RecordNonlocalDecl(name, nonlocalNode.LineNumber);
-                    }
-
+                    RecordDeclarations(
+                        nonlocalNode.VariableNames, nonlocalNode.WrittenNames, nonlocalNode.LineNumber, false);
                     break;
 
                 case ImportStatementNode importNode:
-                    RecordImportedNames(importNode.Modules);
+                    RecordImportedNames(importNode.Modules, importNode.LineNumber);
                     break;
 
                 case FromImportStatementNode fromImportNode:
-                    RecordImportedNames(fromImportNode.Names);
+                    RecordImportedNames(fromImportNode.Names, fromImportNode.LineNumber);
                     break;
 
                 case IfStatementNode ifNode:
@@ -309,7 +447,7 @@ namespace Chow.Interpreter.Semantics
         #region Annotation Pass
 
         // Walks the current scope's AST a second time and stamps Resolution on every name-bearing
-        // node. Recurses into nested function bodies (each gets its own analyze cycle).
+        // node. Recurses into nested function and class bodies (each gets its own analyze cycle).
         void Annotate(Node node)
         {
             while (true)
@@ -340,27 +478,13 @@ namespace Chow.Interpreter.Semantics
                         continue;
 
                     case FunctionNode funcNode:
-                        funcNode.Resolution = ResolveName(funcNode.Name);
+                        funcNode.Resolution = ResolveName(funcNode.BindingName);
                         AnalyzeFunction(funcNode);
                         break;
 
                     case ClassNode classNode:
-                        foreach (var classVariable in classNode.ClassVariables)
-                        {
-                            Annotate(classVariable.Expression);
-                        }
-
-                        classNode.Resolution = ResolveName(classNode.ClassName);
-
-                        // Methods are analyzed as ordinary nested functions of this scope, which is
-                        // what makes their bodies resolve names against the scope the class was
-                        // declared in. They get no Resolution of their own — the class holds them,
-                        // so no enclosing-scope name is bound to a method.
-                        foreach (var method in classNode.Methods)
-                        {
-                            AnalyzeFunction(method);
-                        }
-
+                        classNode.Resolution = ResolveName(classNode.BindingName);
+                        AnalyzeClass(classNode);
                         break;
 
                     case NameNode nameNode:
@@ -490,8 +614,14 @@ namespace Chow.Interpreter.Semantics
 
         ScopeFrame Current => _scopes.Peek();
 
+        void ScanNestedScope(ScopeFrame frame, Node body)
+        {
+            Current.AddNestedScope(frame);
+            Scan(frame, body);
+        }
+
         // An import assigns its names as an assignment statement does.
-        void RecordImportedNames(List<ImportedName> importedNames)
+        void RecordImportedNames(List<ImportedName> importedNames, int line)
         {
             // An import binds a name, but CPython lets a global or nonlocal declaration of the name come
             // after it. That is an error only after an assignment or a use, so an import counts as
@@ -501,6 +631,7 @@ namespace Chow.Interpreter.Semantics
             foreach (var importedName in importedNames)
             {
                 RecordBinding(importedName.VariableName, afterAnyDeclaration);
+                Current.RecordImport(importedName.VariableName, line);
             }
         }
 
@@ -528,19 +659,13 @@ namespace Chow.Interpreter.Semantics
             }
         }
 
-        void RecordGlobalDecl(string name, int line)
+        void RecordDeclarations(List<string> names, List<string> writtenNames, int line, bool isGlobal)
         {
-            if (!Current.GlobalDeclarations.ContainsKey(name))
-            {
-                Current.GlobalDeclarations[name] = line;
-            }
-        }
+            var frame = Current;
 
-        void RecordNonlocalDecl(string name, int line)
-        {
-            if (!Current.NonlocalDeclarations.ContainsKey(name))
+            for (var i = 0; i < names.Count; i++)
             {
-                Current.NonlocalDeclarations[name] = line;
+                frame.AddDeclaration(new Declaration(names[i], writtenNames[i], line, isGlobal));
             }
         }
 
@@ -548,80 +673,131 @@ namespace Chow.Interpreter.Semantics
 
         #region Validation
 
+        const string GlobalKeyword = "global";
+        const string NonlocalKeyword = "nonlocal";
+
+        // The name as the source spells it, then the keyword.
+        const string ParameterErrorFormat = "name '{0}' is parameter and {1}";
+        const string UsedBeforeErrorFormat = "name '{0}' is used prior to {1} declaration";
+        const string AssignedBeforeErrorFormat = "name '{0}' is assigned to before {1} declaration";
+
+        // (CPython: symtable_visit_stmt, Global_kind and Nonlocal_kind) A declaration may not name a
+        // parameter and must come before the scope uses or assigns the name. CPython finds these as
+        // it reads the program, so the one reported is the first in the source, whichever scope it
+        // is in. Each declaration is asked and not each name: in `global x`, `x = 1`, `global x` the
+        // second declaration is the error. The message spells a private name as the source does.
+        void NoteDeclarationOrderError(ScopeFrame frame)
+        {
+            if (frame.Declarations == null)
+            {
+                return;
+            }
+
+            // In source order, so the first one found is the scope's earliest.
+            foreach (var declaration in frame.Declarations)
+            {
+                if (_declarationOrderMessage != null && declaration.Line >= _declarationOrderLine)
+                {
+                    return;
+                }
+
+                var format = FindOrderErrorFormat(frame, declaration);
+
+                if (format != null)
+                {
+                    _declarationOrderMessage = string.Format(
+                        format, declaration.WrittenName, declaration.IsGlobal ? GlobalKeyword : NonlocalKeyword);
+                    _declarationOrderLine = declaration.Line;
+                    return;
+                }
+            }
+        }
+
+        // Null when the declaration is in order. Of a use and an assignment that both come first,
+        // CPython names the use.
+        static string FindOrderErrorFormat(ScopeFrame frame, Declaration declaration)
+        {
+            if (frame.Parameters.Contains(declaration.Name))
+            {
+                return ParameterErrorFormat;
+            }
+
+            if (frame.Uses.TryGetValue(declaration.Name, out var useLine) && useLine < declaration.Line)
+            {
+                return UsedBeforeErrorFormat;
+            }
+
+            return frame.Bindings.TryGetValue(declaration.Name, out var bindLine) && bindLine < declaration.Line
+                ? AssignedBeforeErrorFormat
+                : null;
+        }
+
+        // (CPython: analyze_name) What is left once every declaration in the program is in order: a
+        // name declared both ways, `nonlocal` in a module, and `nonlocal` of a name that no enclosing
+        // function has. CPython asks the names in the order the scope first mentions them and
+        // reports the first, at the line of its first declaration. What first mentions a name here
+        // is that declaration or an import before it: anything else before it was reported above.
+        // A name with an error has it at each of its declarations, and the first of them is the
+        // one that can be the earliest mention. Call with the scope current.
         void ValidateScope()
         {
             var frame = Current;
 
-            foreach (var pair in frame.GlobalDeclarations)
+            if (frame.Declarations == null)
             {
-                ValidateGlobalDeclaration(frame, pair.Key, pair.Value);
+                return;
             }
 
-            foreach (var pair in frame.NonlocalDeclarations)
+            string firstMessage = null;
+            var firstMention = int.MaxValue;
+            var firstDeclarationLine = 0;
+
+            foreach (var declaration in frame.Declarations)
             {
-                ValidateNonlocalDeclaration(frame, pair.Key, pair.Value);
+                var message = FindDeclarationError(frame, declaration.Name);
+
+                if (message == null)
+                {
+                    continue;
+                }
+
+                var mention = Math.Min(declaration.Line, frame.GetFirstImportLine(declaration.Name));
+
+                if (mention < firstMention)
+                {
+                    firstMessage = message;
+                    firstMention = mention;
+                    firstDeclarationLine = declaration.Line;
+                }
+            }
+
+            if (firstMessage != null)
+            {
+                throw new SemanticException(firstMessage, firstDeclarationLine);
             }
         }
 
-        void ValidateGlobalDeclaration(ScopeFrame frame, string name, int declareLine)
+        // Null when the name's declarations are valid. These messages show a private name as it is
+        // stored, which is how CPython shows it here.
+        string FindDeclarationError(ScopeFrame frame, string name)
         {
-            if (frame.Parameters.Contains(name))
-            {
-                throw new SemanticException($"name '{name}' is parameter and global", declareLine);
-            }
-
-            if (frame.NonlocalDeclarations.ContainsKey(name))
-            {
-                throw new SemanticException($"name '{name}' is nonlocal and global", declareLine);
-            }
-
-            if (frame.Bindings.TryGetValue(name, out var bindLine) && bindLine < declareLine)
-            {
-                throw new SemanticException($"name '{name}' is assigned to before global declaration", declareLine);
-            }
-
-            if (frame.Uses.TryGetValue(name, out var useLine) && useLine < declareLine)
-            {
-                throw new SemanticException($"name '{name}' is used prior to global declaration", declareLine);
-            }
-        }
-
-        void ValidateNonlocalDeclaration(ScopeFrame frame, string name, int declareLine)
-        {
-            if (frame.IsModule)
-            {
-                throw new SemanticException("nonlocal declaration not allowed at module level", declareLine);
-            }
-
-            if (frame.Parameters.Contains(name))
-            {
-                throw new SemanticException($"name '{name}' is parameter and nonlocal", declareLine);
-            }
-
             if (frame.GlobalDeclarations.ContainsKey(name))
             {
-                throw new SemanticException($"name '{name}' is nonlocal and global", declareLine);
+                return frame.NonlocalDeclarations.ContainsKey(name) ? $"name '{name}' is nonlocal and global" : null;
             }
 
-            if (frame.Bindings.TryGetValue(name, out var bindLine) && bindLine < declareLine)
+            if (frame.IsModule)
             {
-                throw new SemanticException($"name '{name}' is assigned to before nonlocal declaration", declareLine);
+                return "nonlocal declaration not allowed at module level";
             }
 
-            if (frame.Uses.TryGetValue(name, out var useLine) && useLine < declareLine)
-            {
-                throw new SemanticException($"name '{name}' is used prior to nonlocal declaration", declareLine);
-            }
-
-            if (!HasEnclosingFunctionBinding(name))
-            {
-                throw new SemanticException($"no binding for nonlocal '{name}' found", declareLine);
-            }
+            return HasEnclosingFunctionBinding(name) ? null : $"no binding for nonlocal '{name}' found";
         }
 
         // Walks the scope stack, skipping the current scope and the module scope, and returns true
         // iff some enclosing function scope binds the name (param, assignment/def, or its own nonlocal).
-        // A `global` declaration in an enclosing scope removes that scope from consideration.
+        // A `global` declaration in an enclosing scope removes that scope from consideration. A class
+        // body is passed over: `nonlocal` never names a class's variable.
         bool HasEnclosingFunctionBinding(string name)
         {
             var skippedCurrent = false;
@@ -639,7 +815,7 @@ namespace Chow.Interpreter.Semantics
                     return false;
                 }
 
-                if (scope.GlobalDeclarations.ContainsKey(name))
+                if (scope.IsClass || scope.GlobalDeclarations.ContainsKey(name))
                 {
                     continue;
                 }
@@ -679,25 +855,138 @@ namespace Chow.Interpreter.Semantics
         sealed class ScopeFrame
         {
             public bool IsModule { get; }
+            public bool IsClass { get; }
             public HashSet<string> Parameters { get; }
             public Dictionary<string, int> Bindings { get; }
             public Dictionary<string, int> Uses { get; }
-            public Dictionary<string, int> GlobalDeclarations { get; }
-            public Dictionary<string, int> NonlocalDeclarations { get; }
 
-            ScopeFrame(bool isModule, HashSet<string> parameters)
+            /// <summary>The line of the first <c>global</c> declaration of each name.</summary>
+            public Dictionary<string, int> GlobalDeclarations { get; private set; }
+
+            /// <summary>The line of the first <c>nonlocal</c> declaration of each name.</summary>
+            public Dictionary<string, int> NonlocalDeclarations { get; private set; }
+
+            /// <summary>
+            /// The frames of the functions and classes declared directly in this scope, in source
+            /// order, or <see langword="null"/> when there are none.
+            /// </summary>
+            public List<ScopeFrame> NestedScopes { get; private set; }
+
+            /// <summary>
+            /// Every name of every <c>global</c> and <c>nonlocal</c> statement in the scope, in
+            /// source order, or <see langword="null"/> when there are none.
+            /// </summary>
+            public List<Declaration> Declarations { get; private set; }
+
+            // What a scope that declares nothing has for both kinds of declaration, which is nearly
+            // every scope. Never written to, so every analysis on every thread can share it.
+            static readonly Dictionary<string, int> NoDeclarations = new Dictionary<string, int>();
+
+            // The function or class the scope belongs to. Null for the module.
+            readonly Node _node;
+
+            // The line of the first import of each name. Null until the scope imports something.
+            Dictionary<string, int> _importLines;
+
+            int _analyzedNestedScopeCount;
+
+            ScopeFrame(bool isModule, bool isClass, HashSet<string> parameters, Node node)
             {
                 IsModule = isModule;
+                IsClass = isClass;
                 Parameters = parameters;
+                _node = node;
                 Bindings = new Dictionary<string, int>();
                 Uses = new Dictionary<string, int>();
-                GlobalDeclarations = new Dictionary<string, int>();
-                NonlocalDeclarations = new Dictionary<string, int>();
+                GlobalDeclarations = NoDeclarations;
+                NonlocalDeclarations = NoDeclarations;
+            }
+
+            public void AddNestedScope(ScopeFrame frame)
+            {
+                if (NestedScopes == null)
+                {
+                    NestedScopes = new List<ScopeFrame>();
+                }
+
+                NestedScopes.Add(frame);
+            }
+
+            /// <summary>
+            /// Gives the frame the scan made for a function or class declared in this scope. The
+            /// analysis asks for them in the order the scan met them: both walk the statements in
+            /// source order.
+            /// </summary>
+            public ScopeFrame TakeNestedScope(Node scopeNode)
+            {
+                if (NestedScopes == null
+                    || _analyzedNestedScopeCount == NestedScopes.Count
+                    || !ReferenceEquals(NestedScopes[_analyzedNestedScopeCount]._node, scopeNode))
+                {
+                    throw new InvalidOperationException("The scan did not record this scope.");
+                }
+
+                return NestedScopes[_analyzedNestedScopeCount++];
+            }
+
+            public void AddDeclaration(Declaration declaration)
+            {
+                if (Declarations == null)
+                {
+                    Declarations = new List<Declaration>();
+                }
+
+                Declarations.Add(declaration);
+
+                var firstLines = declaration.IsGlobal ? GlobalDeclarations : NonlocalDeclarations;
+
+                if (ReferenceEquals(firstLines, NoDeclarations))
+                {
+                    firstLines = new Dictionary<string, int>();
+
+                    if (declaration.IsGlobal)
+                    {
+                        GlobalDeclarations = firstLines;
+                    }
+                    else
+                    {
+                        NonlocalDeclarations = firstLines;
+                    }
+                }
+
+                if (!firstLines.ContainsKey(declaration.Name))
+                {
+                    firstLines[declaration.Name] = declaration.Line;
+                }
+            }
+
+            public void RecordImport(string name, int line)
+            {
+                if (_importLines == null)
+                {
+                    _importLines = new Dictionary<string, int>();
+                }
+
+                if (!_importLines.TryGetValue(name, out var firstLine) || line < firstLine)
+                {
+                    _importLines[name] = line;
+                }
+            }
+
+            /// <summary>The line of the scope's first import of the name, or a line past every other.</summary>
+            public int GetFirstImportLine(string name)
+            {
+                return _importLines != null && _importLines.TryGetValue(name, out var line) ? line : int.MaxValue;
             }
 
             public static ScopeFrame NewModule()
             {
-                return new ScopeFrame(true, new HashSet<string>());
+                return new ScopeFrame(true, false, new HashSet<string>(), null);
+            }
+
+            public static ScopeFrame NewClass(ClassNode classNode)
+            {
+                return new ScopeFrame(false, true, new HashSet<string>(), classNode);
             }
 
             public static ScopeFrame NewFunction(FunctionNode funcNode)
@@ -712,7 +1001,28 @@ namespace Chow.Interpreter.Semantics
                     }
                 }
 
-                return new ScopeFrame(false, parameters);
+                return new ScopeFrame(false, false, parameters, funcNode);
+            }
+        }
+
+        // One name of a `global` or `nonlocal` statement.
+        readonly struct Declaration
+        {
+            /// <summary>The name the declaration stands for: mangled, if it is private to a class.</summary>
+            public readonly string Name;
+
+            /// <summary>The name as the source spells it.</summary>
+            public readonly string WrittenName;
+
+            public readonly int Line;
+            public readonly bool IsGlobal;
+
+            public Declaration(string name, string writtenName, int line, bool isGlobal)
+            {
+                Name = name;
+                WrittenName = writtenName;
+                Line = line;
+                IsGlobal = isGlobal;
             }
         }
     }

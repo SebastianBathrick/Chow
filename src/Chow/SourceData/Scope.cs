@@ -100,6 +100,13 @@ namespace Chow.SourceData
             _varMap = new Dictionary<string, SourceValue>();
         }
 
+        /// <summary>Creates the scope of a class body, which is known to bind about this many names.</summary>
+        public Scope(Scope parent, int variableCount)
+        {
+            Parent = parent;
+            _varMap = new Dictionary<string, SourceValue>(variableCount);
+        }
+
         /// <summary>Creates the scope of one function call.</summary>
         /// <param name="parent">The closure's captured enclosing scope.</param>
         /// <param name="slotTable">
@@ -160,6 +167,15 @@ namespace Chow.SourceData
 
             moduleLevel.SettingsSource = importer._moduleLevel?.SettingsSource ?? importer;
             moduleLevel.HasBuiltIns = importer.HasBuiltIns;
+        }
+
+        /// <summary>
+        /// Hands over the variables themselves, with no copy made. Only for a scope that nothing will
+        /// use again, as a class body's is once the class is made of them. Not for a scope with slots.
+        /// </summary>
+        public Dictionary<string, SourceValue> TakeVariables()
+        {
+            return _varMap;
         }
 
         /// <summary>Copies the variables, for <see cref="RestoreVariables"/>. Not for a scope with slots.</summary>

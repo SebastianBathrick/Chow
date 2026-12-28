@@ -59,6 +59,11 @@ namespace Chow.Interpreter.VM
         public int CurrentLineNum => CurrFrame.CurrentLineNum;
 
         /// <summary>
+        /// The line of the instruction before the current one: the call, once a call has returned.
+        /// </summary>
+        public int PreviousLineNum => CurrFrame.PreviousLineNum;
+
+        /// <summary>
         /// The console <c>print</c>, <c>input</c> and <c>clear</c> act on while this call stack
         /// runs. Like the recursion limit it comes from the module scope's settings and is fixed
         /// for this call stack's lifetime, so a function defined under another scope still prints
@@ -395,6 +400,16 @@ namespace Chow.Interpreter.VM
             var newFrame = new StackFrame(bytecodeChunk, scope);
             _callFrames.Push(newFrame);
             CurrFrame = newFrame;
+        }
+
+        /// <summary>
+        /// Starts a class body, whose variables go in a new scope inside
+        /// <paramref name="enclosing"/>, sized for <paramref name="variableCount"/> of them. The scope
+        /// lasts until the class is made of them.
+        /// </summary>
+        public void EnterClassBody(BytecodeChunk bodyChunk, Scope enclosing, int variableCount)
+        {
+            EnterModule(bodyChunk, new Scope(enclosing, variableCount));
         }
 
         /// <summary>

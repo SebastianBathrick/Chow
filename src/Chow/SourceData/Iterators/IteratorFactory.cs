@@ -5,6 +5,25 @@ namespace Chow.SourceData
 {
     static class IteratorFactory
     {
+        /// <summary>
+        /// What each kind of iterator calls its type, each name once. <c>type()</c> has a type
+        /// object for every name here.
+        /// </summary>
+        public static readonly string[] TypeNames =
+        {
+            SourceListIterator.IteratorTypeName,
+            SourceListReverseIterator.IteratorTypeName,
+            SourceRangeIterator.IteratorTypeName,
+            SourceDictIterator.KeyIteratorTypeName,
+            SourceDictIterator.ValueIteratorTypeName,
+            SourceDictReverseIterator.KeyIteratorTypeName,
+            SourceDictReverseIterator.ValueIteratorTypeName,
+            SourceSetIterator.IteratorTypeName,
+            SourceStringIterator.AsciiIteratorTypeName,
+            SourceStringIterator.IteratorTypeName,
+            SourceReversedIterator.IteratorTypeName
+        };
+
         /// <summary>Python's <c>iter()</c>: an iterator over <paramref name="source"/>.</summary>
         public static SourceIterator GetIterator(SourceValue source)
         {

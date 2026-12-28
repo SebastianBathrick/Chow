@@ -3,7 +3,7 @@ namespace Chow.SourceData
     /// <summary>Iterates a list front to back. (Python: <c>list_iterator</c>)</summary>
     sealed class SourceListIterator : SourceIterator
     {
-        const string IteratorTypeName = "list_iterator";
+        public const string IteratorTypeName = "list_iterator";
 
         // Dropped once exhausted, so items appended later don't revive the iterator.
         SourceList _list;

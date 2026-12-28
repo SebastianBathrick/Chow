@@ -10,8 +10,8 @@ namespace Chow.SourceData
     /// </summary>
     sealed class SourceDictReverseIterator : SourceIterator
     {
-        const string KeyIteratorTypeName = "dict_reversekeyiterator";
-        const string ValueIteratorTypeName = "dict_reversevalueiterator";
+        public const string KeyIteratorTypeName = "dict_reversekeyiterator";
+        public const string ValueIteratorTypeName = "dict_reversevalueiterator";
 
         readonly SourceDict _dict;
         readonly bool _yieldValues;

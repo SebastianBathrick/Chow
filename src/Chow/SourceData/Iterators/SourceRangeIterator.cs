@@ -6,7 +6,7 @@ namespace Chow.SourceData
     /// </summary>
     sealed class SourceRangeIterator : SourceIterator
     {
-        const string IteratorTypeName = "range_iterator";
+        public const string IteratorTypeName = "range_iterator";
 
         readonly long _step;
         long _next;

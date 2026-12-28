@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 import gen_augmented
+import gen_classes
 import gen_dict_layouts
 import gen_dicts
 import gen_floats
@@ -62,6 +63,8 @@ SUITES = [
           gen_modules.programs),
     Suite("augmented", "+= and the other nine on variables, items and attributes; variables read before they are assigned",
           gen_augmented.programs),
+    Suite("classes", "class bodies and the names they see, private names, __init__, type(), __class__ and __name__",
+          gen_classes.programs),
     Suite("set-literals-startup", "set displays with names CPython interns at startup (known gap)",
           lambda count, seed: gen_set_literals.programs(count, seed, "startup"), gated=False, checks_words=True),
 ]

@@ -35,6 +35,16 @@ on `global` in an enclosing function, on enclosing functions with more than 64 v
 `global`, and on the `TypeError` for joining or repeating a sequence were added and run.
 On 2026-12-28 the errors for a missing colon and for brackets that don't match became CPython's, and the
 rows on scripts with more than one syntax error and on errors inside an f-string were added and run.
+The same day a class body began to run as code, private names began to be mangled, and Chow got `type()`,
+`__class__` and the names of classes. The rows on `+=` and `import` in a class body and on a class variable
+set from a function's variable were removed, and `type` left the row on missing built-ins. These were added
+and run: `type()` with three arguments, the types that can't be called, the type of a host's value,
+attributes of functions, other attributes of a class, an `__init__` that isn't a function, `__class__` in a
+method, a name in an f-string under a `global` declaration, assigning to an attribute of a literal, and a
+private name's text in a set literal. Invalid `global` and `nonlocal` declarations are now reported as
+CPython reports them: the same one when a program has several, on the same line, and a declaration
+repeated after an assignment is an error. The row on `global x` after `x` was both assigned and read was
+removed, and the row on the recursion limit now says how the count differs.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N` and
 `in <module>` suffixes are left out.
 
@@ -59,7 +69,6 @@ Chow errors are shown the way the host receives them, as `ErrorName: message`. T
 | `lambda` | `lambda x: x` | `SyntaxError` | Not supported |
 | Comprehensions | `[x for x in y]` | `SyntaxError` | Not supported |
 | Tuples and unpacking | `(1, 2)`, `a, b = 1, 2` | `SyntaxError` | Not supported |
-| Augmented assignment in a class body | `class A:` with `n = 1` and `n += 1` in it | `SyntaxError: expected 'def, pass, or a class variable assignment'` | Not supported |
 | Chained assignment | `a = b = 1` | `SyntaxError` | Not supported |
 | Default parameters, keyword arguments, `*args`, `**kwargs` | `def f(x=1)`, `f(x=1)` | `SyntaxError` | Not supported |
 | Exceptions: `try`/`except`/`finally`, `raise`, `assert` | `try:` | `SyntaxError` (the keywords are reserved but not parsed) | Not supported |
@@ -67,7 +76,6 @@ Chow errors are shown the way the host receives them, as `ErrorName: message`. T
 | `del` | `del d['a']` | `NameError: name 'del' is not defined` | Not supported |
 | `import *` | `from m import *` | `SyntaxError: 'import *' is not supported` | Not supported |
 | Relative imports | `from . import m` | `SyntaxError: relative imports are not supported` | Not supported |
-| `import` in a class body | `class A:` with `import m` in it | `SyntaxError: expected 'def, pass, or a class variable assignment'` | Not supported |
 | Generators | `yield 1` | `NameError: name 'yield' is not defined` | Not supported |
 | Decorators | `@d` | `SyntaxError: Unexpected character '@'` | Not supported |
 | `while`/`else` | `while c: ... else: ...` | `SyntaxError` (`for`/`else` works) | Not supported |
@@ -159,15 +167,22 @@ program, and the single characters CPython interns at startup. It doesn't know a
 names CPython interns at startup, such as `count` or `name`. Nor does it know about strings interned
 by code that ran earlier in the same CPython process, such as an earlier input in the REPL. (By design.)
 
+A private name is a third case, and Chow gets part of it wrong. Inside `class A`, `__kv` stands for
+`_A__kv`, and Chow counts the text `'_A__kv'` as interned in every set literal of the program. CPython
+interns that name only once it has compiled the code that uses it. So a literal that holds the text can
+be ordered differently when it is in a function written before the class, or in a function where the
+name is a parameter or a local variable: `list({77, '_A__kv', 39})` in a method of `A` with a parameter
+`__kv` is `[77, '_A__kv', 39]` in CPython and `[39, 77, '_A__kv']` in Chow. (Bug.)
+
 ## Built-in functions
 
 Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`, `next`,
-`reversed` and the type constructors `int`, `float`, `str`, `bool`, `list`, `dict`, `set` and
+`reversed`, `type` and the type constructors `int`, `float`, `str`, `bool`, `list`, `dict`, `set` and
 `frozenset`. Any other built-in raises `NameError`.
 
 | Behavior | Example | CPython | Chow | Status |
 |---|---|---|---|---|
-| Other built-ins | `type`, `isinstance`, `sum`, `sorted`, `enumerate`, `zip`, `map`, `filter`, `any`, `all`, `chr`, `ord`, `repr`, `hash`, `id`, `open` | available | `NameError` | Not supported |
+| Other built-ins | `isinstance`, `issubclass`, `sum`, `sorted`, `enumerate`, `zip`, `map`, `filter`, `any`, `all`, `chr`, `ord`, `repr`, `hash`, `id`, `open` | available | `NameError` | Not supported |
 | Keyword arguments to built-ins | `print(1, 2, sep='-')`, `min(a, key=abs)` | works | `SyntaxError` (no keyword arguments anywhere) | Not supported |
 | `iter(callable, sentinel)` | `iter(f, None)`, `iter()` | a `callable_iterator`, `TypeError: iter expected at least 1 argument, got 0` | `TypeError: iter expected 1 argument, got 2`, `TypeError: iter expected 1 argument, got 0` | Not supported |
 | `int(x, base)` and `str(bytes, encoding)` | `int('ff', 16)`, `str(1, 2)` | `255`, `TypeError: str() argument 'encoding' must be str, not int` | `TypeError: int() takes at most 1 argument (2 given)`, `TypeError: str() takes at most 1 argument (2 given)` | Not supported |
@@ -180,16 +195,24 @@ Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`,
 | Behavior | Example | CPython | Chow | Status |
 |---|---|---|---|---|
 | A variable that an enclosing function declares `global` | `x = 0`, then `def a():` with `x = 1` and a `def b():` that runs `global x` and returns the result of an inner function that reads `x` | reads the global `x` (`0`) | reads the `x` of `a` (`1`) | Bug |
-| Class variable set from a function's variable that has no value yet | `def f():` with `class A:` holding `k = x`, then `x = 2` | `NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope` | `UnboundLocalError: cannot access local variable 'x' where it is not associated with a value` | Bug (wording) |
 | Reading a variable that has no value yet, from a function inside one with more than 64 variables | an inner function that reads `x` before the function around it assigns `x`, when a function further out has an `x` too | `NameError: cannot access free variable 'x' where it is not associated with a value in enclosing scope` | reads the `x` further out. With 64 variables or fewer it raises the same error as CPython | Bug |
 | Assigning a `nonlocal` name before the enclosing function has | `def outer():` with an `inner()` that runs `nonlocal n` and `n = 7`, called before `outer` runs `n = 1` | assigns it | `NameError: name 'n' is not defined` | Bug |
 | Chained comparisons evaluate the middle operand twice | `1 < f() < 3` | calls `f()` once | calls `f()` twice, so its side effects happen twice | Bug |
 | Missing-argument message | `f(1)` for `def f(a, b)` | `f() missing 1 required positional argument: 'b'` | `f() takes 2 positional arguments but 1 were given` | Bug (wording) |
-| Recursion limit | runaway recursion | `RecursionError: maximum recursion depth exceeded` | `RecursionError: maximum recursion depth of 1000 exceeded`. Default limit 1000, as in CPython; configurable through `ChowRunSettings`, and host callbacks count toward it. | By design |
+| Recursion limit | runaway recursion | `RecursionError: maximum recursion depth exceeded` | `RecursionError: maximum recursion depth of 1000 exceeded`. Default limit 1000, as in CPython; configurable through `ChowRunSettings`, and host callbacks count toward it. A limit of 1000 allows 1000 nested calls, where a script run by CPython gets 999 because its module counts as one. A class body counts as one call. In CPython each of the first 7 runs of a `class` statement counts as two, so recursion through a class body stops a few calls earlier there | By design |
 | Endless recursion between a script and the host, in a Unity IL2CPP player | a script function that calls a host delegate that calls the function again | has no host | **Crashes the host process** after roughly 700 nested calls on Windows, before the default limit of 1000. IL2CPP doesn't report how much stack is left, which is what stops this elsewhere. A lower `WithMaxRecursionDepth` raises `RecursionError` first, but not if the host calls `ChowEngine.Run` again and that code calls no script function: nested runs alone don't count toward the limit | Bug |
-| Reprs leave out memory addresses and the module | `str(f)`, `str(P())`, `str(P)`, `str(iter([]))`, `str([].append)` | `<function f at 0x…>`, `<__main__.P object at 0x…>`, `<class '__main__.P'>`, `<list_iterator object at 0x…>`, `<built-in method append of list object at 0x…>` | `<function f>`, `<P object>`, `<class 'P'>`, `<list_iterator object>`, `<built-in method append of list object>` | By design |
+| Reprs leave out memory addresses and the module | `str(f)`, `str(P())`, `str(P)`, `str(iter([]))`, `str([].append)` | `<function f at 0x…>`, `<__main__.P object at 0x…>`, `<class '__main__.P'>`, `<list_iterator object at 0x…>`, `<built-in method append of list object at 0x…>` | `<function f>`, `<P object>`, `<class 'P'>`, `<list_iterator object>`, `<built-in method append of list object>`. A class made inside a function or another class shows the rest of its qualified name, as CPython does: `<class 'outer.<locals>.P'>` | By design |
 | Dunder methods aren't called | `__str__`, `__eq__`, `__len__`, … | used | ignored: `str(P())` gives `<P object>` | Not supported |
-| Inheritance, `super()`, decorators such as `@classmethod` | `class B(A):`, `super()`, `@classmethod` | works | `SyntaxError` (`super()` raises `NameError`) | Not supported |
+| Inheritance, `super()`, decorators such as `@classmethod` | `class B(A):`, `super()`, `@classmethod` | works | `SyntaxError` (`super()` raises `NameError`). `class B():` with nothing in the brackets works | Not supported |
+| `__class__` as a variable in a method | `def m(self):` with `return __class__` | the class the method was written in | `NameError: name '__class__' is not defined`. `self.__class__` and `type(self)` work. `nonlocal __class__` in a method, which CPython accepts, is `SyntaxError: no binding for nonlocal '__class__' found` | Not supported |
+| An `__init__` that isn't a function | `class A:` with `__init__ = 5`, then `A()` | `TypeError: 'int' object is not callable` | makes the instance and calls nothing. A built-in or a class there is ignored too, where CPython calls it. A method of another object is called in both | Bug |
+| Making a class with `type()` | `type('A', bases, namespace)` | makes a class when `bases` is a tuple | `TypeError: type() with 3 arguments, which makes a class, is not supported` | Not supported |
+| Calling the type of a function, a method or a module | `type(f)()`, `type(a.m)()`, `type(m)('n')` | `TypeError: function() missing required argument 'code' (pos 1)`, `TypeError: method expected 2 arguments, got 0`, a new module | `TypeError: cannot create 'function' instances`, and the same with `'method'` and `'module'` | Not supported |
+| The type of a value the host passed in | `type(v)` for a .NET object or delegate, and for a `ChowScope` that isn't a module | has no host | `<class 'object'>` and `<class 'scope'>`. Calling one raises `TypeError: cannot create 'object' instances`, or the same with `'scope'` | By design |
+| Attributes of functions, methods and built-in functions | `f.__name__`, `f.__qualname__`, `f.__doc__`, `a.m.__self__`, `len.__name__`, `f.x = 1` | available | `AttributeError: 'function' object has no attribute '__name__'`. Each has `__class__` and nothing else | Not supported |
+| Other attributes of a class, a type or an instance | `A.__dict__`, `A.__bases__`, `A.__mro__`, `a.__dict__`, `int.__doc__` | available | `AttributeError`. A class has `__name__`, `__qualname__`, `__module__`, `__doc__` and `__class__`. A built-in type has those without `__doc__`. An instance has `__class__`, and `__module__` and `__doc__` through its class | Not supported |
+| A name in an f-string that its function declares `global` | `x = 1`, then `def outer():` with `x = 2` and an inner function that runs `global x` and returns `f'{x}'` | `'1'` | `'2'`: the declaration is ignored for names in an f-string. For the same reason a `global x` after `f'{x}'` is no error, where CPython raises `SyntaxError: name 'x' is used prior to global declaration` | Bug |
+| Assigning to an attribute of a literal | `None.x = 1`, `(1).x = 1`, `[].x = 1` | `AttributeError: 'NoneType' object has no attribute 'x'`, and so on for each type | `SyntaxError: expected 'Name'` | Bug |
 | Class attribute error message | `P.x`, `int.x` | `type object 'P' has no attribute 'x'`, `type object 'int' has no attribute 'x'` | `'P' object has no attribute 'x'`, `'type' object has no attribute 'x'` | Bug (wording) |
 | Subscripting a class | `P[0]`, `int[0]` | `type 'P' is not subscriptable`, `type 'int' is not subscriptable` | `'type' object is not subscriptable` for both | Bug (wording) |
 | `is` on numbers and bools compares values | `a = int('1000')` then `a is 1000`; `x = 2 ** 64` then `x is x + 0` | `False` for both (int caching is a CPython detail) | `True` for both | By design |
@@ -203,7 +226,7 @@ and a module has no file unless the host sets its `__file__`.
 |---|---|---|---|---|
 | Python's standard library | `import math`, `import sys` | works | `ModuleNotFoundError: No module named 'math'` | Not supported |
 | `__import__` and `importlib` | `__import__('m')`, `import importlib` | works | `NameError: name '__import__' is not defined`, `ModuleNotFoundError: No module named 'importlib'` | Not supported |
-| Other attributes of a module | `m.__dict__`, `m.__spec__`, `m.__loader__`, `m.__builtins__`, `m.__class__` | available | `AttributeError: module 'm' has no attribute '__dict__'`. A module has `__name__`, `__package__`, `__doc__` and, for a package, `__path__` | Not supported |
+| Other attributes of a module | `m.__dict__`, `m.__spec__`, `m.__loader__`, `m.__builtins__` | available | `AttributeError: module 'm' has no attribute '__dict__'`. A module has `__name__`, `__package__`, `__doc__`, `__class__` and, for a package, `__path__` | Not supported |
 | A module's own `__getattr__` | `def __getattr__(name):` in `m`, then `m.anything` or `from m import anything` | calls it | `AttributeError: module 'm' has no attribute 'anything'`, and an `ImportError` for `from` | Not supported |
 | Importing the main script | `import __main__` | gives the script's own module | `ModuleNotFoundError: No module named '__main__'` | Not supported |
 | `__doc__` and `__package__` in the main script | `__doc__`, `__package__` | set | `NameError`. `__name__` is `'__main__'` in both | Not supported |
@@ -219,7 +242,6 @@ and a module has no file unless the host sets its `__file__`.
 | `next()` on an exhausted iterator | raises a catchable `StopIteration` | raises `StopIteration`, which a script can't catch. Use `next(it, default)`. | Not supported |
 | Error format | traceback | `ErrorName: message on line N` | By design |
 | Syntax error messages | describe the code, e.g. `invalid syntax. Perhaps you forgot a comma?` for `[1 2]`; indentation problems raise `IndentationError` | mostly name Chow's token types, e.g. `expected 'SymbolRightBracket'`; indentation problems raise `SyntaxError: expected 'Indent'` | Bug (wording) |
-| `global x` after `x` was both assigned and read | `name 'x' is used prior to global declaration` | `name 'x' is assigned to before global declaration` | Bug (wording) |
 | Script with more than one syntax error | usually the first one, so `expected ':'` for `if x` followed by `y = (` in the block | unknown characters, inconsistent indentation and brackets that don't match are found first, in the whole script: `'(' was never closed` | Bug |
 | Error inside an f-string | on the f-string's line. A syntax error there starts with `f-string: `. | always `on line 1`, and without `f-string: `. A bracket left open in `f'{(1}'` is `'(' was never closed`, where CPython says that `}` doesn't match it. | Bug |
 | Ordering `TypeError` message | `'<' not supported between instances of 'int' and 'str'` | `unsupported operand type(s) for <: 'int' and 'str'` | Bug (wording) |

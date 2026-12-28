@@ -6,7 +6,7 @@ namespace Chow.SourceData
     /// </summary>
     sealed class SourceReversedIterator : SourceIterator
     {
-        const string IteratorTypeName = "reversed";
+        public const string IteratorTypeName = "reversed";
 
         readonly string _source;
         int _index;

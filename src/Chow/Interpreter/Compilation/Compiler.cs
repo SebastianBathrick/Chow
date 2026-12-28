@@ -32,6 +32,13 @@ namespace Chow.Interpreter.Compilation
         // reads one never looks past them, whether or not it has been assigned yet.
         readonly HashSet<string> _enclosingLocals;
 
+        // The names a class body binds, and null for any other code.
+        readonly HashSet<string> _classLocals;
+
+        // (CPython: __qualname__) The path to the function or class being compiled from the top of
+        // its module, such as outer.<locals>.Point. Null for a module.
+        readonly string _qualifiedName;
+
         List<int> _pendingEndJumps;
 
         sealed class LoopContext
@@ -47,13 +54,15 @@ namespace Chow.Interpreter.Compilation
         /// <param name="root">The module to compile.</param>
         /// <param name="programNames">Every identifier in the program; see <see cref="ConstantSetCache"/>.</param>
         public Compiler(Node root, HashSet<string> programNames)
-            : this(root, new ConstantSetCache(programNames), null)
+            : this(root, new ConstantSetCache(programNames), null, null)
         {
         }
 
-        Compiler(Node root, ConstantSetCache constantSets, HashSet<string> enclosingLocals)
+        Compiler(Node root, ConstantSetCache constantSets, HashSet<string> enclosingLocals, string qualifiedName)
         {
             _enclosingLocals = enclosingLocals;
+            _classLocals = (root as ClassNode)?.LocalNames;
+            _qualifiedName = qualifiedName;
             _localSlots = CreateLocalSlots(root);
             _unslottedLocals = root is FunctionNode function && _localSlots == null
                 ? new HashSet<string>(function.LocalNames) : null;
@@ -90,6 +99,80 @@ namespace Chow.Interpreter.Compilation
                 && firstStatement.Expression is LiteralNode literal
                     ? literal.Value as string
                     : null;
+        }
+
+        // (CPython: compiler_class) A class body sets __module__ and __qualname__ before anything
+        // else, and __doc__ if it starts with a string. Its last instruction makes the class of
+        // everything the body assigned.
+        // __module__, __qualname__ and __doc__, which every class body assigns or is given.
+        const int ImplicitClassVariableCount = 3;
+
+        BytecodeChunk CompileClassBody()
+        {
+            if (!(_root is ClassNode classNode))
+            {
+                throw new InvalidOperationException();
+            }
+
+            var line = classNode.LineNumber;
+            var statements = classNode.Body.Statements;
+
+            AddImplicitClassRead(classNode, SourceObjectConsts.ModuleNameVariable, line);
+            AddImplicitClassAssign(classNode, SourceObjectConsts.ClassModuleAttribute, line);
+
+            AddConstantRead(new SourceValue(_qualifiedName), line);
+            AddImplicitClassAssign(classNode, SourceObjectConsts.QualifiedNameAttribute, line);
+
+            var docstring = FindDocstring(statements);
+            var firstStatement = 0;
+
+            // The string is assigned and not also evaluated as a statement.
+            if (docstring != null)
+            {
+                AddConstantRead(new SourceValue(docstring), statements[0].LineNumber);
+                AddImplicitClassAssign(classNode, SourceObjectConsts.ModuleDocVariable, statements[0].LineNumber);
+                firstStatement = 1;
+            }
+
+            for (var i = firstStatement; i < statements.Count; i++)
+            {
+                CompileTargetNode(statements[i]);
+            }
+
+            var nameIdx = _bytecodeChunk.RegisterConstant(new SourceValue(classNode.ClassName));
+            _bytecodeChunk.Add(OperationCode.BuildClass, line, nameIdx);
+
+            return _bytecodeChunk.Build();
+        }
+
+        // A name the class body uses without the source saying so is a plain variable of the body,
+        // unless the body declares it global or nonlocal or reads it from a function around the class.
+        void AddImplicitClassRead(ClassNode classNode, string name, int line)
+        {
+            if (classNode.ImplicitNameScopes != null && classNode.ImplicitNameScopes.TryGetValue(name, out var scope))
+            {
+                AddNameOperation(GetScopeReadOpCode(scope), line, name);
+                return;
+            }
+
+            AddNameOperation(OperationCode.PushClassBodyValue, line, name);
+        }
+
+        void AddImplicitClassAssign(ClassNode classNode, string name, int line)
+        {
+            var scope = ScopeType.Local;
+
+            if (classNode.ImplicitNameScopes != null)
+            {
+                classNode.ImplicitNameScopes.TryGetValue(name, out scope);
+            }
+
+            AddNameOperation(GetScopeAssignOpCode(scope), line, name);
+        }
+
+        void AddConstantRead(SourceValue constant, int line)
+        {
+            _bytecodeChunk.Add(OperationCode.PushConstantValue, line, _bytecodeChunk.RegisterConstant(constant));
         }
 
         BytecodeChunk CompileFunctionBody()
@@ -235,7 +318,12 @@ namespace Chow.Interpreter.Compilation
 
         void CompileFunctionDeclaration(FunctionNode funcNode)
         {
-            var funcCompiler = new Compiler(funcNode, _constantSets, CollectEnclosingLocals());
+            var funcCompiler = new Compiler(
+                funcNode,
+                _constantSets,
+                CollectEnclosingLocals(),
+                GetQualifiedName(funcNode.Name, funcNode.Resolution));
+
             var funcChunk = funcCompiler.CompileFunctionBody();
 
             var def = new FunctionDefinition(funcChunk, funcNode.Name, funcNode.Params.Count);
@@ -245,58 +333,54 @@ namespace Chow.Interpreter.Compilation
             _bytecodeChunk.Add(OperationCode.PushConstantValue, funcNode.LineNumber, defConstIdx);
 
             // Use the function definition to create a first-class function object.
-            _bytecodeChunk.Add(OperationCode.PushNewSourceFunction, funcNode.LineNumber);
+            _bytecodeChunk.Add(OperationCode.PushNewSourceFunction, funcNode.LineNumber, GetDeclarationOperand());
 
             // Create a variable with the function's name and initialize it to the function object.
             // The global/nonlocal resolution is determined during semantic analysis.
-            AddVariableAssign(funcNode.Name, funcNode.Resolution, funcNode.LineNumber);
+            AddVariableAssign(funcNode.BindingName, funcNode.Resolution, funcNode.LineNumber);
+        }
+
+        // Tells the instruction that makes a function or class whether the statement is in a class
+        // body, whose scope it then passes over.
+        int GetDeclarationOperand()
+        {
+            return IsClassCode ? ClassDefinition.DeclaredInClassBody : Instruction.NoOperand;
+        }
+
+        // (CPython: compiler_set_qualname)
+        string GetQualifiedName(string name, ScopeType resolution)
+        {
+            // Declared `global`, a name is the module's however deep the statement is.
+            if (IsModuleCode || resolution == ScopeType.Global)
+            {
+                return name;
+            }
+
+            return _qualifiedName + (IsClassCode ? "." : ".<locals>.") + name;
         }
 
         void CompileClassDeclaration(ClassNode classNode)
         {
-            // Class-variable initializers are evaluated here, in the declaring scope, and left on
-            // the stack for PushNewSourceClass to consume — the same push-N-then-build shape used
-            // by list and dict literals.
-            foreach (var classVariable in classNode.ClassVariables)
-            {
-                CompileTargetNode(classVariable.Expression);
-            }
+            var bodyCompiler = new Compiler(
+                classNode,
+                _constantSets,
+                CollectEnclosingLocals(),
+                GetQualifiedName(classNode.ClassName, classNode.Resolution));
 
-            var methodDefs = new FunctionDefinition[classNode.Methods.Count];
-            var classVarNames = new string[classNode.ClassVariables.Count];
-
-            var enclosingLocals = CollectEnclosingLocals();
-
-            for (var i = 0; i < classNode.Methods.Count; i++)
-            {
-                var methodNode = classNode.Methods[i];
-                var methodChunk = new Compiler(methodNode, _constantSets, enclosingLocals)
-                    .CompileFunctionBody();
-
-                methodDefs[i] = new FunctionDefinition(methodChunk, methodNode.Name, methodNode.Params.Count);
-            }
-
-            for (var i = 0; i < classNode.ClassVariables.Count; i++)
-            {
-                classVarNames[i] = classNode.ClassVariables[i].Name;
-            }
-
-            var def = new ClassDefinition(classNode.ClassName, methodDefs, classVarNames);
+            var def = new ClassDefinition(
+                classNode.ClassName,
+                bodyCompiler.CompileClassBody(),
+                classNode.LocalNames.Count + ImplicitClassVariableCount);
             var defConstIdx = _bytecodeChunk.RegisterConstant(new SourceValue(def));
 
-            // Push the class definition to act as a blueprint for a class object. It goes on last,
-            // so the op pops it before the class-variable values sitting underneath it.
+            // Push the class definition, whose body the next instruction runs. The body leaves the
+            // class object on the stack.
             _bytecodeChunk.Add(OperationCode.PushConstantValue, classNode.LineNumber, defConstIdx);
-
-            // Use the class definition to create a first-class class object.
-            _bytecodeChunk.Add(
-                OperationCode.PushNewSourceClass,
-                classNode.LineNumber,
-                classNode.ClassVariables.Count);
+            _bytecodeChunk.Add(OperationCode.BeginClass, classNode.LineNumber, GetDeclarationOperand());
 
             // Create a variable with the class's name and initialize it to the class object.
             // The global/nonlocal resolution is determined during semantic analysis.
-            AddVariableAssign(classNode.ClassName, classNode.Resolution, classNode.LineNumber);
+            AddVariableAssign(classNode.BindingName, classNode.Resolution, classNode.LineNumber);
         }
 
         void CompileVariableAssign(AssignStatementNode assignStatementNode)
@@ -384,7 +468,7 @@ namespace Chow.Interpreter.Compilation
                 }
 
                 var importedName = fromImportNode.Names[i];
-                AddNameOperation(OperationCode.ImportFrom, line, importedName.Name);
+                AddNameOperation(OperationCode.ImportFrom, line, importedName.AttributeName);
                 AddVariableAssign(importedName.VariableName, importedName.Resolution, line);
             }
         }
@@ -396,7 +480,7 @@ namespace Chow.Interpreter.Compilation
 
         void CompileReturnStatement(ReturnStatementNode returnStatementNode)
         {
-            if (IsModuleCode)
+            if (!(_root is FunctionNode))
             {
                 throw SyntaxException.FromMessage(ReturnOutsideFunction, returnStatementNode.LineNumber);
             }
@@ -429,7 +513,11 @@ namespace Chow.Interpreter.Compilation
         void CompileExpressionStatement(ExpressionStatementNode expressionStmtNode)
         {
             CompileTargetNode(expressionStmtNode.Expression);
-            _bytecodeChunk.Add(OperationCode.PopExpressionStatementResult, expressionStmtNode.LineNumber);
+
+            // What a statement of a class body evaluates to is never what the run returns.
+            _bytecodeChunk.Add(
+                IsClassCode ? OperationCode.Pop : OperationCode.PopExpressionStatementResult,
+                expressionStmtNode.LineNumber);
         }
 
         void CompileIfStatement(IfStatementNode ifStatementNode)
@@ -904,9 +992,15 @@ namespace Chow.Interpreter.Compilation
         }
 
         // The locals that a function declared in this code can read: this function's, and those of the
-        // functions around it. Null for a module, whose names are looked up at run time.
+        // functions around it. Null for a module, whose names are looked up at run time. A class body
+        // adds nothing: its names are attributes, which no function sees as variables.
         HashSet<string> CollectEnclosingLocals()
         {
+            if (IsClassCode)
+            {
+                return _enclosingLocals;
+            }
+
             if (!(_root is FunctionNode funcNode))
             {
                 return null;
@@ -939,6 +1033,12 @@ namespace Chow.Interpreter.Compilation
         // Emits the instruction that pushes the value of the variable called `name`.
         void AddVariableRead(string name, ScopeType resolution, int line)
         {
+            if (IsClassCode && resolution == ScopeType.Local && !IsFreeInClassBody(name))
+            {
+                AddNameOperation(OperationCode.PushClassBodyValue, line, name);
+                return;
+            }
+
             if (TryGetLocalSlot(name, resolution, out var slot))
             {
                 _bytecodeChunk.Add(OperationCode.PushLocalSlotValue, line, slot);
@@ -974,6 +1074,14 @@ namespace Chow.Interpreter.Compilation
             _bytecodeChunk.Add(GetScopeReadOpCode(resolution), line, nameIdx);
         }
 
+        // (CPython: LOAD_CLASSDEREF) True for a name that a class body reads from a function around the
+        // class. A name the body assigns anywhere is never one of them: it is read from the body,
+        // then the module, then the built-ins.
+        bool IsFreeInClassBody(string name)
+        {
+            return !_classLocals.Contains(name) && _enclosingLocals != null && _enclosingLocals.Contains(name);
+        }
+
         // False for a name declared `global` or `nonlocal` in a function, which skips scopes. A module
         // only has the one scope, where every name is global.
         bool IsReadFromEveryScope(ScopeType resolution)
@@ -993,7 +1101,11 @@ namespace Chow.Interpreter.Compilation
         // A module's own names are its globals, and its code runs in the scope that holds them. So it
         // uses that scope directly, and only `global` in a function pays to find the module scope.
         // Without this, top-level loops were 5 to 9% slower on WebAssembly.
-        bool IsModuleCode => !(_root is FunctionNode);
+        bool IsModuleCode => _root is ModuleNode;
+
+        // A class body keeps its variables by name too, in a scope that lasts until the class is made.
+        // What it declares `global` is the module's, as in a function.
+        bool IsClassCode => _root is ClassNode;
 
         OperationCode GetScopeAssignOpCode(ScopeType resolution)
         {

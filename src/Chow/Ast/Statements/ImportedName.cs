@@ -12,6 +12,13 @@ namespace Chow.Syntax
         /// </summary>
         public string Name { get; }
 
+        /// <summary>
+        /// The attribute a <c>from</c> statement reads from the module. It differs from
+        /// <see cref="Name"/> for a private name inside a class, which CPython mangles here and not
+        /// where it looks for a module of that name.
+        /// </summary>
+        public string AttributeName { get; }
+
         /// <summary>The name after <c>as</c>, or <see langword="null"/> if there is none.</summary>
         public string Alias { get; }
 
@@ -21,9 +28,10 @@ namespace Chow.Syntax
         /// <summary>The scope of <see cref="VariableName"/>, set by semantic analysis.</summary>
         public ScopeType Resolution { get; set; }
 
-        public ImportedName(string name, string alias, string variableName)
+        public ImportedName(string name, string attributeName, string alias, string variableName)
         {
             Name = name;
+            AttributeName = attributeName;
             Alias = alias;
             VariableName = variableName;
         }

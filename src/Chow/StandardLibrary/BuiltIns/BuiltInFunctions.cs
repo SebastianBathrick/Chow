@@ -32,7 +32,8 @@ namespace Chow.StandardLibrary.BuiltIns
             new BuiltInNext(),
             new BuiltInReversed(),
             new BuiltInSet(),
-            new BuiltInFrozenSet()
+            new BuiltInFrozenSet(),
+            new BuiltInType()
         };
 
         // The same built-ins as names, values and the index of each name, worked out once. Never

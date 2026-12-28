@@ -41,7 +41,7 @@ namespace Chow.Bytecode
         JumpToLoopStart,
         CallFunction,
         PushNewSourceFunction,
-        PushNewSourceClass,
+        BeginClass,
         PushNewSourceList,
         PushSubscriptValue,
         PushSubscriptSliceValue,
@@ -71,6 +71,8 @@ namespace Chow.Bytecode
         Duplicate,
         InPlaceOperation,
         InPlaceAdd,
-        InPlaceSubtract
+        InPlaceSubtract,
+        BuildClass,
+        PushClassBodyValue
     }
 }
