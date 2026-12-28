@@ -14,4 +14,12 @@
       <ProjectReference Include="..\Chow\Chow.csproj" />
     </ItemGroup>
 
+    <!-- PublishAot makes the SDK reference Microsoft.DotNet.ILCompiler at the version the SDK was
+         built with. Versions before 10.0.16 carry a security advisory (GHSA-p3jp-9v83-76w9), so an
+         older SDK is told to use 10.0.16. A newer SDK keeps its own. Naming the package in a
+         PackageReference instead breaks publishing. -->
+    <ItemGroup Condition="$([MSBuild]::VersionLessThan('$(BundledNETCoreAppPackageVersion)', '10.0.16'))">
+        <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="10.0.16" />
+    </ItemGroup>
+
 </Project>
