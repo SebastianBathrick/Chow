@@ -24,6 +24,7 @@ These can change what an existing script does:
 - A name that starts with two underscores and doesn't end with two is private inside a class, as in Python: __x in class A is stored as _A__x. So obj.__x written outside the class no longer finds it.
 - When a class has a method and a variable of the same name, the later one wins. Before, the variable always did.
 - An __init__ that returns a value raises TypeError, as in Python.
+- Whatever a class holds as __init__ is called, as in Python: a built-in, a class or a host function gets the arguments without the instance, and a value that can't be called raises TypeError. Before, anything but a function was ignored.
 - A method read from one object and stored as a class variable stays bound to its own object.
 - type is a new built-in name. A script's own variable called type still comes first.
 - A global or nonlocal declaration repeated after the name was assigned or used is a SyntaxError, as in Python. Before, only the first declaration of a name was checked.
@@ -37,7 +38,8 @@ New:
 Fixed:
 - Calling a class that has no __init__ with arguments says "A() takes no arguments", as Python does.
 - A class variable that reads a variable its function hasn't assigned yet raises Python's NameError.
-- An invalid global or nonlocal declaration is reported as Python reports it: the same one when a script has several, on the same line and with the same words.</PackageReleaseNotes>
+- An invalid global or nonlocal declaration is reported as Python reports it: the same one when a script has several, on the same line and with the same words.
+- A set literal that holds the text of a class's name, of a name imported with from, or of a private name (such as '_A__x') is ordered as Python orders it.</PackageReleaseNotes>
     </PropertyGroup>
 
     <ItemGroup>

@@ -40,6 +40,15 @@ namespace Chow.Interpreter.Syntax
         // outside a class.
         string _privateName;
 
+        // The parser of the code an f-string is in, for the parser of one of its expressions.
+        readonly Parser _owner;
+
+        HashSet<string> _privateNames;
+
+        // A list, because every program with a class adds to it and few read it.
+        List<string> _constantNames;
+        bool _hasSetDisplay;
+
         /// <summary>Initializes a new instance with the tokens it will analyze.</summary>
         /// <param name="tokens">
         /// The stream of tokens used to build an AST upon calling
@@ -55,10 +64,34 @@ namespace Chow.Interpreter.Syntax
         }
 
         // For an expression inside an f-string, which belongs to the class the string is in.
-        Parser(ITokenStream tokens, HashSet<string> names, string privateName) : this(tokens, names)
+        Parser(ITokenStream tokens, Parser owner) : this(tokens, owner._names)
         {
-            _privateName = privateName;
+            _privateName = owner._privateName;
+            _owner = owner;
         }
+
+        /// <summary>
+        /// The names made by mangling, such as <c>_A__x</c>, or <see langword="null"/> if there are
+        /// none. No source text holds them, so CPython interns one only when it has compiled code that
+        /// uses it, which decides how it builds some constant sets.
+        /// </summary>
+        public HashSet<string> PrivateNames => _privateNames;
+
+        /// <summary>
+        /// The names CPython's compiler also stores as constants: the name of each class, and each
+        /// name a <c>from</c> statement imports. <see langword="null"/> if there are none.
+        /// </summary>
+        public HashSet<string> CreateConstantNames()
+        {
+            return _constantNames == null ? null : new HashSet<string>(_constantNames, StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// Whether the program has a set display, such as <c>{1, 2, 3}</c>. Only a set display can be
+        /// compiled to a constant set, the one place where <see cref="PrivateNames"/> and
+        /// <see cref="CreateConstantNames"/> matter.
+        /// </summary>
+        public bool HasSetDisplay => _hasSetDisplay;
 
         /// <summary>
         /// Builds an abstract syntax tree by parsing top-level statements until the end of the
@@ -184,6 +217,8 @@ namespace Chow.Interpreter.Syntax
             var bindingName = Mangle(className);
             var outerPrivateName = _privateName;
 
+            AddConstantName(className);
+
             _privateName = className;
             var body = (BlockNode)ParseBlock();
             _privateName = outerPrivateName;
@@ -219,9 +254,45 @@ namespace Chow.Interpreter.Syntax
 
             var mangledName = "_" + _privateName.Substring(classNameStart) + name;
 
-            // CPython interns the name it makes, as it does every name in the program.
-            _names.Add(mangledName);
+            AddPrivateName(mangledName);
             return mangledName;
+        }
+
+        void AddPrivateName(string mangledName)
+        {
+            if (_owner != null)
+            {
+                _owner.AddPrivateName(mangledName);
+                return;
+            }
+
+            if (_privateNames == null)
+            {
+                _privateNames = new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            _privateNames.Add(mangledName);
+        }
+
+        void NoteSetDisplay()
+        {
+            _hasSetDisplay = true;
+
+            // One in an f-string's expression is a set display of the program around it.
+            if (_owner != null)
+            {
+                _owner.NoteSetDisplay();
+            }
+        }
+
+        void AddConstantName(string name)
+        {
+            if (_constantNames == null)
+            {
+                _constantNames = new List<string>();
+            }
+
+            _constantNames.Add(name);
         }
 
         Node ParseAssignStatement(int lineNum)
@@ -517,6 +588,7 @@ namespace Chow.Interpreter.Syntax
                 // (CPython: compiler_from_import) The attribute's name is mangled. The name in the
                 // list that decides which modules to load isn't.
                 names.Add(new ImportedName(name, Mangle(name), alias, Mangle(alias ?? name)));
+                AddConstantName(name);
             } while (_tokens.TryConsumeMatch(TokenType.SymbolComma));
 
             if (isBracketed)
@@ -540,12 +612,7 @@ namespace Chow.Interpreter.Syntax
             }
 
             // A private name with no package in front of it is mangled, here as anywhere.
-            moduleName = Mangle(moduleName);
-
-            // CPython interns the full name along with every other name in the program, which can change
-            // the order of a set literal that holds the same string.
-            _names.Add(moduleName);
-            return moduleName;
+            return Mangle(moduleName);
         }
 
         string ParseImportAlias()
@@ -913,7 +980,7 @@ namespace Chow.Interpreter.Syntax
                         _names)
                     .TokenizeSourceCode();
 
-                var subParser = new Parser(subTokens, _names, _privateName);
+                var subParser = new Parser(subTokens, this);
                 var exprNode = subParser.ParseSingleExpression();
 
                 exprParts.Add(exprNode);
@@ -999,6 +1066,7 @@ namespace Chow.Interpreter.Syntax
             }
 
             _tokens.ConsumeMatch(TokenType.SymbolRightCurly);
+            NoteSetDisplay();
             return new SetNode(elements, lineNum);
         }
 

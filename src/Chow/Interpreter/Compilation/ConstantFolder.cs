@@ -35,6 +35,27 @@ namespace Chow.Interpreter.Compilation
             }
         }
 
+        /// <summary>
+        /// (CPython: fold_subscr) True for one character of a constant string, such as
+        /// <c>'abc'[1]</c>, which CPython folds to a constant when the index is in range.
+        /// </summary>
+        public static bool IsCharacterOfConstant(SubscriptNode node)
+        {
+            if (node.Index is SubscriptSliceNode
+                || !TryFold(node.Target, out var target)
+                || target.DataType != DataType.Str
+                || !TryFold(node.Index, out var index)
+                || (index.DataType != DataType.Long && index.DataType != DataType.Bool))
+            {
+                return false;
+            }
+
+            var length = CodePointCount(target.ToString());
+            var position = index.DataType == DataType.Bool ? (index.ToBool() ? 1 : 0) : index.ToLong();
+
+            return position >= -length && position < length;
+        }
+
         public static SourceValue LiteralValue(LiteralNode literalNode)
         {
             // Cases for LiteralNodeType where the boxed Value is the wrong CLR type should not occur unless the Parser is bugged

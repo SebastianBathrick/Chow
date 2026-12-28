@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Chow.Bytecode;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
@@ -41,6 +42,30 @@ namespace Chow.Interpreter.Compilation
 
         List<int> _pendingEndJumps;
 
+        // What CPython's code object for this code would hold, for the strings whose interning decides
+        // the order of a constant set: names only mangling made, and names that are also constants.
+        // See ConstantSetCache. Null when the program has no such name or no set display, which is
+        // nearly always, so a compiler pays one field for it.
+        readonly CodeStrings _codeStrings;
+
+        sealed class CodeStrings
+        {
+            // The private names in this code, by where CPython's code object keeps them: names it
+            // refers to by name (co_names), string constants (co_consts), and variables (locals,
+            // cells and free variables). Null while empty.
+            public HashSet<string> Names;
+            public HashSet<string> Constants;
+            public HashSet<string> Variables;
+
+            // The constant sets whose order waits for this code's strings to be interned: the
+            // constant's index and its key in the cache. Null while empty.
+            public List<KeyValuePair<int, string>> UnfinishedSets;
+
+            // True inside an expression that CPython folds to one constant or leaves out, so that its
+            // operands are constants of no code.
+            public bool IsInFoldedConstant;
+        }
+
         sealed class LoopContext
         {
             public readonly List<int> PendingBreaks = new List<int>();
@@ -53,8 +78,13 @@ namespace Chow.Interpreter.Compilation
 
         /// <param name="root">The module to compile.</param>
         /// <param name="programNames">Every identifier in the program; see <see cref="ConstantSetCache"/>.</param>
-        public Compiler(Node root, HashSet<string> programNames)
-            : this(root, new ConstantSetCache(programNames), null, null)
+        /// <param name="privateNames">The names the parser made by mangling, or <see langword="null"/>.</param>
+        /// <param name="constantNames">
+        /// The names of classes and of what <c>from</c> statements import, or <see langword="null"/>.
+        /// </param>
+        public Compiler(
+            Node root, HashSet<string> programNames, HashSet<string> privateNames, HashSet<string> constantNames)
+            : this(root, new ConstantSetCache(programNames, privateNames, constantNames), null, null)
         {
         }
 
@@ -69,6 +99,8 @@ namespace Chow.Interpreter.Compilation
             _bytecodeChunk = new BytecodeChunkBuilder(_localSlots);
             _root = root;
             _constantSets = constantSets;
+            _codeStrings = constantSets.HasPrivateNames || constantSets.HasConstantNames
+                ? new CodeStrings() : null;
             _pendingEndJumps = new List<int>();
             _loopContextStack = new Stack<LoopContext>();
         }
@@ -88,6 +120,12 @@ namespace Chow.Interpreter.Compilation
             }
 
             _bytecodeChunk.Docstring = FindDocstring(statements);
+
+            if (_codeStrings != null)
+            {
+                InternStrings();
+            }
+
             return _bytecodeChunk.Build();
         }
 
@@ -123,12 +161,24 @@ namespace Chow.Interpreter.Compilation
             AddConstantRead(new SourceValue(_qualifiedName), line);
             AddImplicitClassAssign(classNode, SourceObjectConsts.QualifiedNameAttribute, line);
 
+            // (CPython: compiler_set_qualname) A qualified name with nothing in front of it is the
+            // class's name itself, the object the parser interned.
+            if (_codeStrings != null && _qualifiedName == classNode.ClassName)
+            {
+                _constantSets.AddNameConstant(classNode.ClassName);
+            }
+
             var docstring = FindDocstring(statements);
             var firstStatement = 0;
 
             // The string is assigned and not also evaluated as a statement.
             if (docstring != null)
             {
+                if (_codeStrings != null)
+                {
+                    NoteStringConstant(docstring);
+                }
+
                 AddConstantRead(new SourceValue(docstring), statements[0].LineNumber);
                 AddImplicitClassAssign(classNode, SourceObjectConsts.ModuleDocVariable, statements[0].LineNumber);
                 firstStatement = 1;
@@ -141,6 +191,11 @@ namespace Chow.Interpreter.Compilation
 
             var nameIdx = _bytecodeChunk.RegisterConstant(new SourceValue(classNode.ClassName));
             _bytecodeChunk.Add(OperationCode.BuildClass, line, nameIdx);
+
+            if (_codeStrings != null)
+            {
+                InternStrings();
+            }
 
             return _bytecodeChunk.Build();
         }
@@ -196,6 +251,11 @@ namespace Chow.Interpreter.Compilation
 
             _bytecodeChunk.Add(OperationCode.PushConstantValue, funcNode.LineNumber, noneIdx);
             _bytecodeChunk.Add(OperationCode.PushReturnValue, funcNode.LineNumber);
+
+            if (_codeStrings != null)
+            {
+                InternStrings();
+            }
 
             return _bytecodeChunk.Build();
         }
@@ -282,10 +342,16 @@ namespace Chow.Interpreter.Compilation
                 case AttributeAssignNode attrAssignNode:
                     CompileAttributeAssign(attrAssignNode);
                     break;
-                case GlobalNode _:
-                case NonLocalNode _:
+                case NonLocalNode nonLocalNode:
                     // Declarations are compile-time directives consumed by SemanticAnalysis;
-                    // they emit no bytecode.
+                    // they emit no bytecode. A nonlocal name is a variable of the code all the same.
+                    if (_codeStrings != null)
+                    {
+                        NoteNonLocalNames(nonLocalNode);
+                    }
+
+                    break;
+                case GlobalNode _:
                     break;
                 case PassStatementNode _:
                     // `pass` does nothing by definition.
@@ -373,6 +439,13 @@ namespace Chow.Interpreter.Compilation
                 classNode.LocalNames.Count + ImplicitClassVariableCount);
             var defConstIdx = _bytecodeChunk.RegisterConstant(new SourceValue(def));
 
+            // (CPython: compiler_class) The class's name is a constant of the code around it, loaded
+            // once the body has been compiled.
+            if (_codeStrings != null)
+            {
+                _constantSets.AddNameConstant(classNode.ClassName);
+            }
+
             // Push the class definition, whose body the next instruction runs. The body leaves the
             // class object on the stack.
             _bytecodeChunk.Add(OperationCode.PushConstantValue, classNode.LineNumber, defConstIdx);
@@ -424,6 +497,11 @@ namespace Chow.Interpreter.Compilation
 
             foreach (var module in importNode.Modules)
             {
+                if (_codeStrings != null)
+                {
+                    NoteName(module.Name);
+                }
+
                 AddNameOperation(OperationCode.ImportModule, line, module.Name);
 
                 // The statement assigns the module it asked for if it has no package in its name, and
@@ -451,11 +529,23 @@ namespace Chow.Interpreter.Compilation
         {
             var line = fromImportNode.LineNumber;
 
+            if (_codeStrings != null)
+            {
+                NoteName(fromImportNode.ModuleName);
+            }
+
             AddNameOperation(OperationCode.ImportModule, line, fromImportNode.ModuleName);
 
             // Every name that is a module is loaded before the first name is assigned.
             foreach (var importedName in fromImportNode.Names)
             {
+                // (CPython: compiler_from_import) The names asked for are a constant of the code, as
+                // they are written.
+                if (_codeStrings != null)
+                {
+                    _constantSets.AddNameConstant(importedName.Name);
+                }
+
                 AddNameOperation(OperationCode.ImportSubmodule, line, importedName.Name);
             }
 
@@ -468,6 +558,12 @@ namespace Chow.Interpreter.Compilation
                 }
 
                 var importedName = fromImportNode.Names[i];
+
+                if (_codeStrings != null)
+                {
+                    NoteName(importedName.AttributeName);
+                }
+
                 AddNameOperation(OperationCode.ImportFrom, line, importedName.AttributeName);
                 AddVariableAssign(importedName.VariableName, importedName.Resolution, line);
             }
@@ -512,7 +608,21 @@ namespace Chow.Interpreter.Compilation
 
         void CompileExpressionStatement(ExpressionStatementNode expressionStmtNode)
         {
+            var isLeftOut = _codeStrings != null
+                && !_codeStrings.IsInFoldedConstant
+                && IsLeftOutByCPython(expressionStmtNode);
+
+            if (isLeftOut)
+            {
+                _codeStrings.IsInFoldedConstant = true;
+            }
+
             CompileTargetNode(expressionStmtNode.Expression);
+
+            if (isLeftOut)
+            {
+                _codeStrings.IsInFoldedConstant = false;
+            }
 
             // What a statement of a class body evaluates to is never what the run returns.
             _bytecodeChunk.Add(
@@ -730,8 +840,45 @@ namespace Chow.Interpreter.Compilation
             AddVariableRead(varFactorNode.Name, varFactorNode.Resolution, varFactorNode.LineNumber);
         }
 
+        // (CPython: astfold_expr) An operation on constants is one constant in CPython's code, and
+        // its operands are constants of none. Returns false for any other operation. Kept out of
+        // CompileExpression, which runs for every operation of every program.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        bool TryCompileFoldedExpression(ExpressionNode expressionNode)
+        {
+            if (_codeStrings.IsInFoldedConstant
+                || !IsFoldCandidate(expressionNode)
+                || !ConstantFolder.TryFold(expressionNode, out var folded))
+            {
+                return false;
+            }
+
+            NoteConstant(folded);
+
+            // Compiled as any operation is, now that its operands are known to be constants of none.
+            _codeStrings.IsInFoldedConstant = true;
+            CompileExpression(expressionNode);
+            _codeStrings.IsInFoldedConstant = false;
+            return true;
+        }
+
+        // False for an operation that can't be folded because an operand isn't a constant, without
+        // going through the operands of its operands.
+        static bool IsFoldCandidate(ExpressionNode expressionNode)
+        {
+            return (expressionNode.Left is LiteralNode || expressionNode.Left is ExpressionNode)
+                && (expressionNode.Right == null
+                    || expressionNode.Right is LiteralNode
+                    || expressionNode.Right is ExpressionNode);
+        }
+
         void CompileExpression(ExpressionNode expressionNode)
         {
+            if (_codeStrings != null && TryCompileFoldedExpression(expressionNode))
+            {
+                return;
+            }
+
             // `and`/`or` short-circuit, so they cannot use the eager postfix layout used by all other binary operators
             if (expressionNode.Operator == Operator.And || expressionNode.Operator == Operator.Or)
             {
@@ -773,6 +920,11 @@ namespace Chow.Interpreter.Compilation
         {
             var constValue = ConstantFolder.LiteralValue(literalNode);
 
+            if (_codeStrings != null)
+            {
+                NoteConstant(constValue);
+            }
+
             // If a constant of the same value already exists in the bytecodeChunk, the operand of the existing constant will be returned.
             // Otherwise, the new constant will be added to the bytecodeChunk and its new operand will be returned.
             var constIdx = _bytecodeChunk.RegisterConstant(constValue);
@@ -781,6 +933,14 @@ namespace Chow.Interpreter.Compilation
 
         void CompileFString(FStringNode node)
         {
+            if (_codeStrings != null)
+            {
+                foreach (var stringPart in node.StringParts)
+                {
+                    NoteStringConstant(stringPart);
+                }
+            }
+
             var firstPartIdx = _bytecodeChunk.RegisterConstant(new SourceValue(node.StringParts[0]));
             _bytecodeChunk.Add(OperationCode.PushConstantValue, node.LineNumber, firstPartIdx);
 
@@ -851,12 +1011,45 @@ namespace Chow.Interpreter.Compilation
                 values.Add(value);
             }
 
-            constIdx = _bytecodeChunk.RegisterConstantByReference(new SourceValue(_constantSets.GetOrBuild(values)));
+            // (CPython: merge_consts_recursive) The elements are constants of the code as well.
+            if (_codeStrings != null)
+            {
+                foreach (var value in values)
+                {
+                    NoteConstant(value);
+                }
+            }
+
+            var isFinished = _constantSets.TryGetOrBuild(values, out var constant, out var key);
+            constIdx = _bytecodeChunk.RegisterConstantByReference(new SourceValue(constant));
+
+            if (!isFinished)
+            {
+                // Only a private name leaves a set unfinished, so the code's strings are tracked here.
+                if (_codeStrings.UnfinishedSets == null)
+                {
+                    _codeStrings.UnfinishedSets = new List<KeyValuePair<int, string>>();
+                }
+
+                _codeStrings.UnfinishedSets.Add(new KeyValuePair<int, string>(constIdx, key));
+            }
+
             return true;
         }
 
         void CompileSubscript(SubscriptNode node)
         {
+            // (CPython: fold_subscr) A character of a constant string is one constant in CPython's
+            // code. Chow doesn't index strings, so this only keeps the string out of the code's constants.
+            var isFolded = _codeStrings != null
+                && !_codeStrings.IsInFoldedConstant
+                && ConstantFolder.IsCharacterOfConstant(node);
+
+            if (isFolded)
+            {
+                _codeStrings.IsInFoldedConstant = true;
+            }
+
             CompileTargetNode(node.Target);
 
             if (node.Index is SubscriptSliceNode sliceNode)
@@ -870,6 +1063,11 @@ namespace Chow.Interpreter.Compilation
             {
                 CompileTargetNode(node.Index);
                 _bytecodeChunk.Add(OperationCode.PushSubscriptValue, node.LineNumber);
+            }
+
+            if (isFolded)
+            {
+                _codeStrings.IsInFoldedConstant = false;
             }
         }
 
@@ -889,6 +1087,11 @@ namespace Chow.Interpreter.Compilation
         void CompileAttributeAccess(AttributeAccessNode node)
         {
             CompileTargetNode(node.Target);
+
+            if (_codeStrings != null)
+            {
+                NoteName(node.Name);
+            }
 
             var varNameIdx = _bytecodeChunk.RegisterVariableName(node.Name);
             _bytecodeChunk.Add(OperationCode.PushAttributeValue, node.LineNumber, varNameIdx);
@@ -913,6 +1116,11 @@ namespace Chow.Interpreter.Compilation
             CompileTargetNode(node.Target);
             CompileTargetNode(node.Expression);
 
+            if (_codeStrings != null)
+            {
+                NoteName(node.AttributeName);
+            }
+
             var varNameIdx = _bytecodeChunk.RegisterVariableName(node.AttributeName);
             _bytecodeChunk.Add(OperationCode.AssignAttribute, node.LineNumber, varNameIdx);
         }
@@ -933,6 +1141,12 @@ namespace Chow.Interpreter.Compilation
 
                 case AttributeAccessNode attributeNode:
                     CompileTargetNode(attributeNode.Target);
+
+                    if (_codeStrings != null)
+                    {
+                        NoteName(attributeNode.Name);
+                    }
+
                     var nameIdx = _bytecodeChunk.RegisterVariableName(attributeNode.Name);
 
                     _bytecodeChunk.Add(OperationCode.Duplicate, line, 1);
@@ -1019,6 +1233,11 @@ namespace Chow.Interpreter.Compilation
         // Emits the instruction that pops a value into the variable called `name`.
         void AddVariableAssign(string name, ScopeType resolution, int line)
         {
+            if (_codeStrings != null)
+            {
+                NoteVariable(name, resolution, isRead: false);
+            }
+
             if (TryGetLocalSlot(name, resolution, out var slot))
             {
                 _bytecodeChunk.Add(OperationCode.AssignLocalSlot, line, slot);
@@ -1033,6 +1252,11 @@ namespace Chow.Interpreter.Compilation
         // Emits the instruction that pushes the value of the variable called `name`.
         void AddVariableRead(string name, ScopeType resolution, int line)
         {
+            if (_codeStrings != null)
+            {
+                NoteVariable(name, resolution, isRead: true);
+            }
+
             if (IsClassCode && resolution == ScopeType.Local && !IsFreeInClassBody(name))
             {
                 AddNameOperation(OperationCode.PushClassBodyValue, line, name);
@@ -1073,6 +1297,170 @@ namespace Chow.Interpreter.Compilation
             var nameIdx = _bytecodeChunk.RegisterVariableName(name);
             _bytecodeChunk.Add(GetScopeReadOpCode(resolution), line, nameIdx);
         }
+
+        #endregion
+
+        #region Interned String Methods
+
+        // What follows keeps track of what CPython's code object for this code would hold, for the
+        // strings whose interning decides the order of a constant set. See ConstantSetCache.
+        //
+        // Few programs need any of it, so each call is made behind a test of _codeStrings and none
+        // of these methods is inlined, which keeps them out of the methods that compile every node.
+
+        // (CPython: _PyCode_New) Called when the code is complete, as CPython interns a code object's
+        // strings when it makes the object: an inner function before the code around it.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void InternStrings()
+        {
+            _constantSets.InternCodeStrings(_codeStrings.Names, _codeStrings.Constants, _codeStrings.Variables);
+
+            if (_codeStrings.UnfinishedSets == null)
+            {
+                return;
+            }
+
+            foreach (var unfinishedSet in _codeStrings.UnfinishedSets)
+            {
+                var constant = _constantSets.GetFinished(unfinishedSet.Value);
+                _bytecodeChunk.ReplaceConstant(unfinishedSet.Key, new SourceValue(constant));
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void NoteConstant(SourceValue constant)
+        {
+            if (constant.DataType == DataType.Str)
+            {
+                NoteStringConstant((string)constant.ToObject());
+            }
+        }
+
+        // (CPython: co_consts) A string the code holds as a constant.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void NoteStringConstant(string text)
+        {
+            if (_codeStrings.IsInFoldedConstant)
+            {
+                return;
+            }
+
+            _constantSets.AddStringConstant(text);
+
+            if (_constantSets.IsPrivateName(text))
+            {
+                AddPrivateName(ref _codeStrings.Constants, text);
+            }
+        }
+
+        // (CPython: co_names) A name the code refers to by name: an attribute, a global, a variable of
+        // a class body, or what an import asks for.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void NoteName(string name)
+        {
+            if (_constantSets.IsPrivateName(name))
+            {
+                AddPrivateName(ref _codeStrings.Names, name);
+            }
+        }
+
+        // A variable the code reads or assigns, which CPython keeps by name or as a variable of the
+        // code depending on where it is bound.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void NoteVariable(string name, ScopeType resolution, bool isRead)
+        {
+            if (!_constantSets.IsPrivateName(name))
+            {
+                return;
+            }
+
+            // A variable of this function, or of a function around this code. Code between the two
+            // holds the variable as well, to hand it on, but only after the code that reads it has
+            // been interned, so that changes nothing.
+            if (resolution == ScopeType.NonLocal
+                || (resolution == ScopeType.Local && (IsOwnLocal(name) || (isRead && IsFree(name)))))
+            {
+                AddPrivateName(ref _codeStrings.Variables, name);
+            }
+            else
+            {
+                // A global, or a variable of a class body or module, which are kept by name.
+                AddPrivateName(ref _codeStrings.Names, name);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void NoteNonLocalNames(NonLocalNode nonLocalNode)
+        {
+            foreach (var name in nonLocalNode.VariableNames)
+            {
+                NoteVariable(name, ScopeType.NonLocal, isRead: false);
+            }
+        }
+
+        // True for a name the code reads from a function around it without declaring it.
+        bool IsFree(string name)
+        {
+            if (IsClassCode)
+            {
+                return IsFreeInClassBody(name);
+            }
+
+            return !IsOwnLocal(name) && _enclosingLocals != null && _enclosingLocals.Contains(name);
+        }
+
+        // True for one of the variables of the function being compiled.
+        bool IsOwnLocal(string name)
+        {
+            return _localSlots != null
+                ? _localSlots.TryGetSlot(name, out _)
+                : _unslottedLocals != null && _unslottedLocals.Contains(name);
+        }
+
+        static void AddPrivateName(ref HashSet<string> names, string name)
+        {
+            if (names == null)
+            {
+                names = new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            names.Add(name);
+        }
+
+        // (CPython: compiler_visit_stmt_expr) A statement that is only a constant is left out of the
+        // code. A string that opens the code is its docstring, which is kept, and so is a string that
+        // only folding made of the first statement (astfold_body).
+        bool IsLeftOutByCPython(ExpressionStatementNode statement)
+        {
+            return ConstantFolder.TryFold(statement.Expression, out var constant)
+                && !(constant.DataType == DataType.Str && IsFirstStatement(statement));
+        }
+
+        bool IsFirstStatement(Node statement)
+        {
+            Node body;
+
+            switch (_root)
+            {
+                case ModuleNode moduleNode:
+                    body = moduleNode.Block;
+                    break;
+                case FunctionNode funcNode:
+                    body = funcNode.Block;
+                    break;
+                case ClassNode classNode:
+                    body = classNode.Body;
+                    break;
+                default:
+                    return false;
+            }
+
+            return body is BlockNode block && block.Statements.Count != 0 && ReferenceEquals(block.Statements[0], statement);
+        }
+
+        #endregion
+
+        #region Scope Methods
 
         // (CPython: LOAD_CLASSDEREF) True for a name that a class body reads from a function around the
         // class. A name the body assigns anywhere is never one of them: it is read from the body,

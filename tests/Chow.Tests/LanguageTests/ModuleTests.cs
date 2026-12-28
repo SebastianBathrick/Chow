@@ -24,6 +24,7 @@ public partial class ModuleTests
     [TestCaseSource(nameof(ErrorCases))]
     [TestCaseSource(nameof(EqualityCases))]
     [TestCaseSource(nameof(ClassCases))]
+    [TestCaseSource(nameof(SetLiteralCases))]
     public void Run_ScriptsAndModules_MatchesPython(string program, string expectedLog, string expectedErrors)
     {
         var scope = new ChowScope();
@@ -2050,6 +2051,209 @@ public partial class ModuleTests
             "[5, 6, 1]",
             "");
 
+    }
+
+    // A set literal holding the text of a name that a from statement imports, or of a private name
+    // an import statement uses. See SetLiteralInterningTests.
+    static IEnumerable<TestCaseData> SetLiteralCases()
+    {
+        yield return Case(
+            "SetLiteral_FromImportThenALiteralOfTheName",
+            """
+            #### module mod
+            alpha = 1
+            beta = 2
+            #### script
+            from mod import alpha
+            log = [list({3, 'alpha', 11})]
+            """,
+            "[[3, 'alpha', 11]]",
+            "");
+
+        yield return Case(
+            "SetLiteral_LiteralThenTheFromImport",
+            """
+            #### module mod
+            alpha = 1
+            beta = 2
+            #### script
+            x = list({3, 'alpha', 11})
+            from mod import alpha
+            log = [x]
+            """,
+            "[[11, 'alpha', 3]]",
+            "");
+
+        yield return Case(
+            "SetLiteral_FromImportWithAsLiteralOfTheImportedName",
+            """
+            #### module mod
+            alpha = 1
+            beta = 2
+            #### script
+            from mod import alpha as gamma
+            log = [list({3, 'alpha', 11})]
+            """,
+            "[[3, 'alpha', 11]]",
+            "");
+
+        yield return Case(
+            "SetLiteral_FromImportWithAsLiteralOfTheAlias",
+            """
+            #### module mod
+            alpha = 1
+            beta = 2
+            #### script
+            from mod import alpha as gamma
+            log = [list({1, 'gamma', 7})]
+            """,
+            "[[1, 7, 'gamma']]",
+            "");
+
+        yield return Case(
+            "SetLiteral_ImportOfAModuleLiteralOfItsName",
+            """
+            #### module mod
+            alpha = 1
+            beta = 2
+            #### script
+            import mod
+            log = [list({3, 'mod', 11})]
+            """,
+            "[[11, 'mod', 3]]",
+            "");
+
+        yield return Case(
+            "SetLiteral_FromImportInAFunctionLiteralAfterIt",
+            """
+            #### module mod
+            alpha = 1
+            beta = 2
+            #### script
+            def f():
+                from mod import beta
+                return list({3, 'beta', 11})
+            log = [f()]
+            """,
+            "[[3, 11, 'beta']]",
+            "");
+
+        yield return Case(
+            "SetLiteral_PrivateFromImportInAClassBodyLiteralAfter",
+            """
+            #### module mq
+            _A__pv = 1
+            #### module _A__pv
+            u = 1
+            #### script
+            class A:
+                from mq import __pv
+                x = list({2, '_A__pv', 7})
+            log = [A.x]
+            """,
+            "[[2, 7, '_A__pv']]",
+            "");
+
+        yield return Case(
+            "SetLiteral_PrivateFromImportInAMethodLiteralAfter",
+            """
+            #### module mq
+            _A__pv = 1
+            #### module _A__pv
+            u = 1
+            #### script
+            class A:
+                def m(self):
+                    from mq import __pv
+                    return list({2, '_A__pv', 7})
+            log = [A().m()]
+            """,
+            "[[2, 7, '_A__pv']]",
+            "");
+
+        yield return Case(
+            "SetLiteral_PrivateImportInAMethodLiteralAfter",
+            """
+            #### module mq
+            _A__pv = 1
+            #### module _A__pv
+            u = 1
+            #### script
+            class A:
+                def m(self):
+                    import __pv
+                    return list({2, '_A__pv', 7})
+            log = [A().m()]
+            """,
+            "[[2, 7, '_A__pv']]",
+            "");
+
+        yield return Case(
+            "SetLiteral_PrivateFromImportInAClassLiteralOfTheWrittenName",
+            """
+            #### module mq
+            _A__pv = 1
+            #### module _A__pv
+            u = 1
+            #### script
+            class A:
+                from mq import __pv
+                x = list({3, '__pv', 11})
+            log = [A.x]
+            """,
+            "[[3, 11, '__pv']]",
+            "");
+
+        yield return Case(
+            "SetLiteral_PrivateAliasOfAnImportInAMethod",
+            """
+            #### module mq
+            _A__pv = 1
+            #### module _A__pv
+            u = 1
+            #### script
+            class A:
+                def m(self):
+                    import mq as __pv
+                    return list({2, '_A__pv', 7})
+            log = [A().m()]
+            """,
+            "[[2, '_A__pv', 7]]",
+            "");
+
+        yield return Case(
+            "SetLiteral_FromAPrivatelyNamedModuleInAMethodLiteralAfter",
+            """
+            #### module mq
+            _A__pv = 1
+            #### module _A__pv
+            u = 1
+            #### script
+            class A:
+                def m(self):
+                    from __pv import u
+                    return list({2, '_A__pv', 7})
+            log = [A().m()]
+            """,
+            "[[2, 7, '_A__pv']]",
+            "");
+
+        yield return Case(
+            "SetLiteral_FromAPrivatelyNamedModuleInAClassBodyLiteralInALaterFunction",
+            """
+            #### module mq
+            _A__pv = 1
+            #### module _A__pv
+            u = 1
+            #### script
+            class A:
+                from __pv import u
+            def late():
+                return list({2, '_A__pv', 7})
+            log = [late()]
+            """,
+            "[[2, 7, '_A__pv']]",
+            "");
     }
 
     #endregion

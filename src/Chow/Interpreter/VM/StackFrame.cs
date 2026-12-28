@@ -37,7 +37,13 @@ namespace Chow.Interpreter.VM
         /// <summary>Source line number associated with the current instruction.</summary>
         public int CurrentLineNum => BytecodeChunk.GetLineIndex(_instrIdx);
 
-        public int PreviousLineNum => BytecodeChunk.GetLineIndex(_instrIdx - 1);
+        /// <summary>
+        /// The line of the instruction before the current one, or <c>null</c> when there is none: a
+        /// call the host makes has no instruction behind it.
+        /// </summary>
+        public int? PreviousLineNum => _instrIdx > 0 && _instrIdx <= _instrs.Length
+            ? BytecodeChunk.GetLineIndex(_instrIdx - 1)
+            : (int?)null;
 
         /// <summary>
         /// The value the call site yields instead of this frame's return value. Set when the frame
@@ -53,6 +59,14 @@ namespace Chow.Interpreter.VM
         /// </summary>
         public bool HasConstructionResult { get; private set; }
 
+        /// <summary>
+        /// Whether the instance this frame builds was itself asked for as an <c>__init__</c>: the
+        /// class of the outer instance holds this frame's class as its <c>__init__</c>. An
+        /// <c>__init__</c> may only return None, so the caller gets a <c>TypeError</c> in place of
+        /// the <see cref="ConstructionResult"/>.
+        /// </summary>
+        public bool IsConstructionAnInitializerResult { get; private set; }
+
         /// <summary>Creates a frame positioned at the first instruction.</summary>
         public StackFrame(BytecodeChunk bytecodeChunk, Scope scope)
         {
@@ -66,10 +80,11 @@ namespace Chow.Interpreter.VM
         /// Marks this frame as a constructor call whose caller receives
         /// <paramref name="instance"/> in place of the frame's own return value.
         /// </summary>
-        public void SetConstructionResult(SourceValue instance)
+        public void SetConstructionResult(SourceValue instance, bool isInitializerResult)
         {
             ConstructionResult = instance;
             HasConstructionResult = true;
+            IsConstructionAnInitializerResult = isInitializerResult;
         }
 
         /// <summary>Advances the instruction pointer by one.</summary>

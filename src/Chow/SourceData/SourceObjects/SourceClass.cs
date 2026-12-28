@@ -170,20 +170,12 @@ namespace Chow.SourceData
         }
 
         /// <summary>
-        /// Retrieves the constructor, or returns <see langword="false"/> when the class declares
-        /// none.
+        /// Retrieves what the class holds as <c>__init__</c>, or returns <see langword="false"/>
+        /// when it holds nothing. That is any value: Python calls whatever is there.
         /// </summary>
-        public bool TryGetInitializer(out SourceFunction initializer)
+        public bool TryGetInitializer(out SourceValue initializer)
         {
-            if (_attributes.TryGetValue(InitializerName, out var attribute)
-                && attribute.ToObject() is SourceFunction function)
-            {
-                initializer = function;
-                return true;
-            }
-
-            initializer = null;
-            return false;
+            return _attributes.TryGetValue(InitializerName, out initializer);
         }
 
         public override SourceValue GetAttribute(SourceValue name)

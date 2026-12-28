@@ -24,6 +24,7 @@ import gen_floats
 import gen_ints
 import gen_modules
 import gen_set_algebra
+import gen_set_literal_classes
 import gen_set_literals
 import gen_sets
 from runners import SEP, build_chow, check_cpython, run_chow, run_cpython
@@ -53,6 +54,8 @@ SUITES = [
           lambda count, seed: gen_set_literals.programs(count, seed, "exact")),
     Suite("set-literals-names", "set displays with strings that are also names in the program",
           lambda count, seed: gen_set_literals.programs(count, seed, "names"), checks_words=True),
+    Suite("set-literals-classes", "set displays with private names, class names and imported names as strings",
+          gen_set_literal_classes.programs),
     Suite("set-algebra", "set operators and methods, dict_keys set operations, & | ^ on ints",
           gen_set_algebra.programs),
     Suite("ints", "ints of any size: arithmetic, comparison, conversion, hashing and indexing at the 64-bit edge",

@@ -44,7 +44,10 @@ method, a name in an f-string under a `global` declaration, assigning to an attr
 private name's text in a set literal. Invalid `global` and `nonlocal` declarations are now reported as
 CPython reports them: the same one when a program has several, on the same line, and a declaration
 repeated after an assignment is an error. The row on `global x` after `x` was both assigned and read was
-removed, and the row on the recursion limit now says how the count differs.
+removed, and the row on the recursion limit now says how the count differs. Later that day the row on
+an `__init__` that isn't a function was removed, because Chow now calls whatever a class holds there,
+and the paragraph on a private name's text in a set literal was rewritten: Chow follows CPython there
+except for text that only unreachable code holds.
 Chow errors are shown the way the host receives them, as `ErrorName: message`. The `on line N` and
 `in <module>` suffixes are left out.
 
@@ -167,12 +170,15 @@ program, and the single characters CPython interns at startup. It doesn't know a
 names CPython interns at startup, such as `count` or `name`. Nor does it know about strings interned
 by code that ran earlier in the same CPython process, such as an earlier input in the REPL. (By design.)
 
-A private name is a third case, and Chow gets part of it wrong. Inside `class A`, `__kv` stands for
-`_A__kv`, and Chow counts the text `'_A__kv'` as interned in every set literal of the program. CPython
-interns that name only once it has compiled the code that uses it. So a literal that holds the text can
-be ordered differently when it is in a function written before the class, or in a function where the
-name is a parameter or a local variable: `list({77, '_A__kv', 39})` in a method of `A` with a parameter
-`__kv` is `[77, '_A__kv', 39]` in CPython and `[39, 77, '_A__kv']` in Chow. (Bug.)
+A private name is a third case. Inside `class A`, `__kv` stands for `_A__kv`, a text that no line of
+the source holds, so CPython interns it only when it finishes the first function, class body or module
+that uses it. Chow does the same, and also knows the two kinds of name that CPython's code holds as
+constants, a class's name and a name that a `from` statement imports: a string of the same text written
+after one is never rebuilt. One part is missing. CPython drops a constant that only unreachable code
+uses, so a private name's text written only after a `return` is not interned there. Take `def early():`
+with `return 1` and then `x = '_A__kv'`, followed by a class `A` whose method reads `self.__kv`. In a
+function after the class, `list({3, '_A__kv', 11})` is `[11, 3, '_A__kv']` in CPython and
+`[3, 11, '_A__kv']` in Chow. (Bug.)
 
 ## Built-in functions
 
@@ -205,7 +211,6 @@ Chow has `print`, `input`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`,
 | Dunder methods aren't called | `__str__`, `__eq__`, `__len__`, … | used | ignored: `str(P())` gives `<P object>` | Not supported |
 | Inheritance, `super()`, decorators such as `@classmethod` | `class B(A):`, `super()`, `@classmethod` | works | `SyntaxError` (`super()` raises `NameError`). `class B():` with nothing in the brackets works | Not supported |
 | `__class__` as a variable in a method | `def m(self):` with `return __class__` | the class the method was written in | `NameError: name '__class__' is not defined`. `self.__class__` and `type(self)` work. `nonlocal __class__` in a method, which CPython accepts, is `SyntaxError: no binding for nonlocal '__class__' found` | Not supported |
-| An `__init__` that isn't a function | `class A:` with `__init__ = 5`, then `A()` | `TypeError: 'int' object is not callable` | makes the instance and calls nothing. A built-in or a class there is ignored too, where CPython calls it. A method of another object is called in both | Bug |
 | Making a class with `type()` | `type('A', bases, namespace)` | makes a class when `bases` is a tuple | `TypeError: type() with 3 arguments, which makes a class, is not supported` | Not supported |
 | Calling the type of a function, a method or a module | `type(f)()`, `type(a.m)()`, `type(m)('n')` | `TypeError: function() missing required argument 'code' (pos 1)`, `TypeError: method expected 2 arguments, got 0`, a new module | `TypeError: cannot create 'function' instances`, and the same with `'method'` and `'module'` | Not supported |
 | The type of a value the host passed in | `type(v)` for a .NET object or delegate, and for a `ChowScope` that isn't a module | has no host | `<class 'object'>` and `<class 'scope'>`. Calling one raises `TypeError: cannot create 'object' instances`, or the same with `'scope'` | By design |

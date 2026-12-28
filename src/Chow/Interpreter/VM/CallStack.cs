@@ -19,6 +19,7 @@ namespace Chow.Interpreter.VM
     {
         const string ArityErrorFormat = "{0}() takes {1} positional arguments but {2} were given";
         const string RecursionErrorFormat = "maximum recursion depth of {0} exceeded";
+        const string EndlessRecursionError = "maximum recursion depth exceeded";
 
         // The Processor attaches the current instruction's line to errors raised here.
         const int NoLineNumber = -1;
@@ -60,8 +61,9 @@ namespace Chow.Interpreter.VM
 
         /// <summary>
         /// The line of the instruction before the current one: the call, once a call has returned.
+        /// It is <c>null</c> when the host made the call.
         /// </summary>
-        public int PreviousLineNum => CurrFrame.PreviousLineNum;
+        public int? PreviousLineNum => CurrFrame.PreviousLineNum;
 
         /// <summary>
         /// The console <c>print</c>, <c>input</c> and <c>clear</c> act on while this call stack
@@ -414,11 +416,25 @@ namespace Chow.Interpreter.VM
 
         /// <summary>
         /// Marks the frame entered most recently as a constructor call, so its caller receives
-        /// <paramref name="instance"/> in place of the frame's return value.
+        /// <paramref name="instance"/> in place of the frame's return value. When the instance was
+        /// asked for as another class's <c>__init__</c>, the caller gets a <c>TypeError</c> instead
+        /// (<see cref="StackFrame.IsConstructionAnInitializerResult"/>).
         /// </summary>
-        public void SetConstructionResult(SourceValue instance)
+        public void SetConstructionResult(SourceValue instance, bool isInitializerResult = false)
         {
-            CurrFrame.SetConstructionResult(instance);
+            CurrFrame.SetConstructionResult(instance, isInitializerResult);
+        }
+
+        /// <summary>
+        /// The error for calls that could never end, which no count of frames would notice because
+        /// they push none.
+        /// </summary>
+        public RecursionException CreateEndlessRecursionError()
+        {
+            return new RecursionException(
+                _maxRecursionDepth == ChowRunSettings.NoRecursionLimit
+                    ? EndlessRecursionError
+                    : string.Format(RecursionErrorFormat, _maxRecursionDepth));
         }
 
         /// <summary>

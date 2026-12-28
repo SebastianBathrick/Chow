@@ -1191,16 +1191,133 @@ namespace Chow.Interpreter.VM
                 return GoToNextInstruction;
             }
 
+            // (CPython: slot_tp_init) Whatever the class holds as __init__ is called. Only a function
+            // takes the new instance as its first argument.
+            if (initializer.DataType != DataType.Function)
+            {
+                return ConstructWithOtherInitializer(instance, initializer, args);
+            }
+
+            PushInitializerStackFrame(instance, initializer, args, isInitializerResult: false);
+            return StayAtInstruction;
+        }
+
+        void PushInitializerStackFrame(
+            SourceValue instance, SourceValue initializer, SourceValue[] args, bool isInitializerResult)
+        {
+            var function = (SourceFunction)initializer.ToObject();
+
             // A method that is already bound keeps the object it was taken from.
-            PushClosureStackFrame(
-                args.Length,
-                initializer.HasReceiver ? initializer : initializer.Bind(instance),
-                args);
+            PushClosureStackFrame(args.Length, function.HasReceiver ? function : function.Bind(instance), args);
 
             // The constructor returns None, so the frame carries the instance forward as what this
             // call site evaluates to.
-            _callStack.SetConstructionResult(instance);
-            return StayAtInstruction;
+            _callStack.SetConstructionResult(instance, isInitializerResult);
+        }
+
+        // An __init__ that isn't a function: a built-in, a class, a host function, or a value that
+        // can't be called at all. It gets the arguments without the instance, and what it returns
+        // has to be None, as for any __init__. Kept out of ExecuteConstructInstance, which runs
+        // for every instance made.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        bool ConstructWithOtherInitializer(SourceValue instance, SourceValue initializer, SourceValue[] args)
+        {
+            // A class as __init__ makes an instance of its own, which is not None, so the call can
+            // only end in an error. Which error is decided by the last class of the chain: by its
+            // __init__ if that fails, and otherwise by the instance it made.
+            var innermost = instance;
+            var isInitializerResult = false;
+            SourceClass passedClass = null;
+            var stepsUntilNextMark = 1;
+            var stepsSinceMark = 0;
+
+            while (initializer.DataType == DataType.Class)
+            {
+                var innerClass = (SourceClass)initializer.ToISourceObject();
+
+                // No code runs between one class and the next, so a chain that comes back to a
+                // class it has passed would go round for ever. (Brent's cycle detection.)
+                if (ReferenceEquals(innerClass, passedClass))
+                {
+                    throw _callStack.CreateEndlessRecursionError();
+                }
+
+                if (++stepsSinceMark == stepsUntilNextMark)
+                {
+                    passedClass = innerClass;
+                    stepsUntilNextMark *= 2;
+                    stepsSinceMark = 0;
+                }
+
+                innermost = new SourceValue(new SourceClassInstance(innerClass));
+                isInitializerResult = true;
+
+                if (!innerClass.TryGetInitializer(out initializer))
+                {
+                    if (args.Length != 0)
+                    {
+                        throw new DataTypeException(string.Format(NoInitializerArityErrorFormat, innerClass.Name));
+                    }
+
+                    throw CreateInitializerReturnError(innermost);
+                }
+            }
+
+            // Only the __init__ of a class that is itself an __init__ gets here as a function.
+            if (initializer.DataType == DataType.Function)
+            {
+                PushInitializerStackFrame(innermost, initializer, args, isInitializerResult);
+                return StayAtInstruction;
+            }
+
+            var returned = CallWithoutFrame(initializer, args);
+
+            if (returned.DataType != DataType.None)
+            {
+                throw CreateInitializerReturnError(returned);
+            }
+
+            if (isInitializerResult)
+            {
+                throw CreateInitializerReturnError(innermost);
+            }
+
+            _valStack.Push(instance);
+            return GoToNextInstruction;
+        }
+
+        // Calls a value that runs no frame of its own: a built-in or a host function. Anything
+        // else raises the error for a value that can't be called. ExecuteCallFunction does the
+        // same for the calls a script writes, inline.
+        SourceValue CallWithoutFrame(SourceValue callee, SourceValue[] args)
+        {
+            if (callee.DataType == DataType.BuiltIn)
+            {
+                var builtIn = (SourceBuiltIn)callee.ToObject();
+                var signature = builtIn.Signature;
+                signature.ThrowIfArityMismatch(args.Length);
+
+                return signature.UsesConsole
+                    ? CallConsoleFunction((SourceBuiltInConsoleFunction)builtIn, args)
+                    : builtIn.CallChecked(args);
+            }
+
+            _callStack.EnterHostCall();
+
+            try
+            {
+                return CallInteropFunction(callee, args);
+            }
+            finally
+            {
+                _callStack.ExitHostCall();
+            }
+        }
+
+        static DataTypeException CreateInitializerReturnError(SourceValue returned)
+        {
+            return new DataTypeException(
+                string.Format(InitializerReturnErrorFormat, DataTypeNames.GetTypeName(returned)));
         }
 
         void ExecuteReturn()
@@ -1221,14 +1338,19 @@ namespace Chow.Interpreter.VM
             // `Point(1, 2)` evaluates to the instance itself, and __init__ may only return None.
             var returned = _valStack.Pop();
 
+            // An instance made because its class is another class's __init__ is what that __init__
+            // returned, and it is not None either.
+            if (returned.DataType == DataType.None && completedFrame.IsConstructionAnInitializerResult)
+            {
+                returned = completedFrame.ConstructionResult;
+            }
+
             if (returned.DataType != DataType.None)
             {
                 // The caller has already moved past the call, which is the line CPython reports.
-                throw new DataTypeException(
-                    string.Format(InitializerReturnErrorFormat, DataTypeNames.GetTypeName(returned)))
-                {
-                    LineNumber = _callStack.PreviousLineNum
-                };
+                var error = CreateInitializerReturnError(returned);
+                error.LineNumber = _callStack.PreviousLineNum;
+                throw error;
             }
 
             _valStack.Push(completedFrame.ConstructionResult);

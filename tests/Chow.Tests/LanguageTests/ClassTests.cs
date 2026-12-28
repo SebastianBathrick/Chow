@@ -57,6 +57,97 @@ public class ClassTests
         });
     }
 
+    // A class that is its own __init__, or the __init__ of its own __init__, could never be made.
+    // CPython words it "maximum recursion depth exceeded while calling a Python object".
+    [TestCase("class A:\n    pass\nA.__init__ = A\nA()", 1000)]
+    [TestCase("class A:\n    pass\nA.__init__ = A\nA()", ChowRunSettings.NoRecursionLimit)]
+    [TestCase("class A:\n    pass\nclass B:\n    __init__ = A\nA.__init__ = B\nA(1)", 1000)]
+    [TestCase("class A:\n    pass\nclass B:\n    __init__ = A\nclass C:\n    __init__ = B\nA.__init__ = C\nC()", 3)]
+    [TestCase("class A:\n    pass\nclass B:\n    __init__ = A\nclass C:\n    __init__ = B\nclass D:\n    __init__ = C\nA.__init__ = B\nD()", 1000)]
+    public void Run_ClassIsItsOwnInit_RaisesRecursionError(string program, int maxRecursionDepth)
+    {
+        var settings = new ChowRunSettings().WithMaxRecursionDepth(maxRecursionDepth);
+
+        var error = Assert.Throws<RecursionException>(() => ChowEngine.Run(program, settings: settings));
+
+        Assert.That(
+            error!.Message,
+            Does.StartWith(maxRecursionDepth == ChowRunSettings.NoRecursionLimit
+                ? "RecursionError: maximum recursion depth exceeded on line"
+                : $"RecursionError: maximum recursion depth of {maxRecursionDepth} exceeded on line"));
+    }
+
+    // A host function as __init__ is called as a built-in function is: with the arguments alone.
+    [Test]
+    public void Run_HostFunctionAsInit_GetsTheArgumentsAndNotTheInstance()
+    {
+        var received = new List<object>();
+        var scope = new ChowScope();
+        scope["hook"] = ChowObject.Create((Action<object>)(value => received.Add(value)));
+
+        ChowEngine.Run("class A:\n    __init__ = hook\na = A(4)\nb = A('x')\nok = type(a) == A", scope);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(received, Is.EqualTo(new object[] { 4L, "x" }));
+            Assert.That(scope["ok"] == true, Is.True);
+        });
+    }
+
+    [Test]
+    public void Run_HostFunctionAsInitReturnsAValue_RaisesTypeError()
+    {
+        var scope = new ChowScope();
+        scope["hook"] = ChowObject.Create((Func<object, object>)(value => value));
+
+        var error = Assert.Throws<DataTypeException>(
+            () => ChowEngine.Run("class A:\n    __init__ = hook\nx = 1\na = A(4)", scope));
+
+        Assert.That(error!.Message, Is.EqualTo("TypeError: __init__() should return None, not 'int' on line 4"));
+    }
+
+    // The host's own call of a class goes the same way as a script's.
+    [Test]
+    public void CallSelf_ClassWithInitThatIsNotAFunction_MatchesAScriptsCall()
+    {
+        var scope = new ChowScope();
+        ChowEngine.Run(
+            """
+            store = []
+            class A:
+                __init__ = store.append
+            class B:
+                __init__ = 5
+            class C:
+                def __init__(self, x):
+                    store.append(x)
+            class D:
+                __init__ = C
+            class E:
+                def __init__(self):
+                    return 5
+            """,
+            scope);
+
+        var instance = scope["A"].CallSelf(3L);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(instance.IsNone, Is.False);
+            Assert.That(scope["store"].ToString(), Is.EqualTo("[3]"));
+            Assert.That(
+                Assert.Throws<DataTypeException>(() => scope["B"].CallSelf())!.Message,
+                Does.StartWith("TypeError: 'int' object is not callable"));
+            Assert.That(
+                Assert.Throws<DataTypeException>(() => scope["D"].CallSelf(8L))!.Message,
+                Does.StartWith("TypeError: __init__() should return None, not 'C'"));
+            Assert.That(scope["store"].ToString(), Is.EqualTo("[3, 8]"));
+            Assert.That(
+                Assert.Throws<DataTypeException>(() => scope["E"].CallSelf())!.Message,
+                Is.EqualTo("TypeError: __init__() should return None, not 'int'"));
+        });
+    }
+
     // A class body's variables belong to the class, so none of them reaches the scope it ran in.
     [Test]
     public void Run_ClassBody_BindsOnlyTheClassInTheScope()
@@ -1717,6 +1808,501 @@ public class ClassTests
             "[2, 3]",
             "");
 
+        // Python calls whatever a class holds as __init__. Only a function gets the instance: a
+        // built-in, a class or a bound method gets the arguments alone. What it returns has to be
+        // None, which an instance of a class used as __init__ never is.
+        yield return Case(
+            "Init_Int",
+            """
+            class A:
+                __init__ = 5
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'int' object is not callable on line 4");
+
+        yield return Case(
+            "Init_NoneWithArguments",
+            """
+            class A:
+                __init__ = None
+            log = [0]
+            a = A(1)
+            """,
+            "[0]",
+            "TypeError: 'NoneType' object is not callable on line 4");
+
+        yield return Case(
+            "Init_String",
+            """
+            class A:
+                __init__ = 'text'
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'str' object is not callable on line 4");
+
+        yield return Case(
+            "Init_List",
+            """
+            class A:
+                __init__ = [1]
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'list' object is not callable on line 4");
+
+        yield return Case(
+            "Init_BuiltInFunctionWithTooFewArguments",
+            """
+            class A:
+                __init__ = len
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: len() takes exactly one argument (0 given) on line 4");
+
+        yield return Case(
+            "Init_BuiltInFunctionReturningAValue",
+            """
+            class A:
+                __init__ = len
+            log = [0]
+            a = A([1, 2])
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'int' on line 4");
+
+        yield return Case(
+            "Init_BuiltInFunctionWithTooManyArguments",
+            """
+            class A:
+                __init__ = len
+            log = [0]
+            a = A([1, 2], 3)
+            """,
+            "[0]",
+            "TypeError: len() takes exactly one argument (2 given) on line 4");
+
+        yield return Case(
+            "Init_BuiltInMethodReturningNone",
+            """
+            store = []
+            class A:
+                __init__ = store.append
+            log = [0]
+            a = A(7)
+            b = A(8)
+            log = [store, type(a) == A, a == b]
+            """,
+            "[[7, 8], True, False]",
+            "");
+
+        yield return Case(
+            "Init_BuiltInMethodWithTooFewArguments",
+            """
+            store = []
+            class A:
+                __init__ = store.append
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: list.append() takes exactly one argument (0 given) on line 5");
+
+        yield return Case(
+            "Init_BuiltInMethodReturningAValue",
+            """
+            store = [3]
+            class A:
+                __init__ = store.pop
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'int' on line 5");
+
+        yield return Case(
+            "Init_BuiltInTypeList",
+            """
+            class A:
+                __init__ = list
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'list' on line 4");
+
+        yield return Case(
+            "Init_BuiltInTypeInt",
+            """
+            class A:
+                __init__ = int
+            log = [0]
+            a = A('12')
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'int' on line 4");
+
+        yield return Case(
+            "Init_BuiltInTypeThatRaises",
+            """
+            class A:
+                __init__ = int
+            log = [0]
+            a = A('zz')
+            """,
+            "[0]",
+            "ValueError: invalid literal for int() with base 10: 'zz' on line 4");
+
+        yield return Case(
+            "Init_BuiltInTypeStr",
+            """
+            class A:
+                __init__ = str
+            log = [0]
+            a = A(1)
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'str' on line 4");
+
+        yield return Case(
+            "Init_BuiltInTypeBool",
+            """
+            class A:
+                __init__ = bool
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'bool' on line 4");
+
+        yield return Case(
+            "Init_BuiltInTypeType",
+            """
+            class A:
+                __init__ = type
+            log = [0]
+            a = A(1)
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'type' on line 4");
+
+        yield return Case(
+            "Init_Class",
+            """
+            class B:
+                pass
+            class A:
+                __init__ = B
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'B' on line 6");
+
+        yield return Case(
+            "Init_ClassThatTakesNoArguments",
+            """
+            class B:
+                pass
+            class A:
+                __init__ = B
+            log = [0]
+            a = A(1)
+            """,
+            "[0]",
+            "TypeError: B() takes no arguments on line 6");
+
+        yield return Case(
+            "Init_ClassWithItsOwnInit",
+            """
+            class B:
+                def __init__(self, x):
+                    log.append(x)
+            class A:
+                __init__ = B
+            log = [0]
+            a = A(1)
+            """,
+            "[0, 1]",
+            "TypeError: __init__() should return None, not 'B' on line 7");
+
+        yield return Case(
+            "Init_ClassWhoseInitReturnsAValue",
+            """
+            class B:
+                def __init__(self, x):
+                    return 5
+            class A:
+                __init__ = B
+            log = [0]
+            a = A(1)
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'int' on line 7");
+
+        yield return Case(
+            "Init_ClassWhoseInitRaises",
+            """
+            class B:
+                def __init__(self, x):
+                    return undefined_name
+            class A:
+                __init__ = B
+            log = [0]
+            a = A(1)
+            """,
+            "[0]",
+            "NameError: name 'undefined_name' is not defined on line 3");
+
+        yield return Case(
+            "Init_ClassWhoseInitIsAClassWithAnInit",
+            """
+            class C:
+                def __init__(self, x):
+                    log.append(x)
+            class B:
+                __init__ = C
+            class A:
+                __init__ = B
+            log = [0]
+            a = A(1)
+            """,
+            "[0, 1]",
+            "TypeError: __init__() should return None, not 'C' on line 9");
+
+        yield return Case(
+            "Init_ClassWhoseInitIsAClass",
+            """
+            class C:
+                pass
+            class B:
+                __init__ = C
+            class A:
+                __init__ = B
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'C' on line 8");
+
+        yield return Case(
+            "Init_ClassWhoseInitIsAClassWithAnIntAsInit",
+            """
+            class C:
+                __init__ = 5
+            class B:
+                __init__ = C
+            class A:
+                __init__ = B
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'int' object is not callable on line 8");
+
+        yield return Case(
+            "Init_ClassWhoseInitIsAClassWithABuiltInAsInit",
+            """
+            class C:
+                __init__ = len
+            class B:
+                __init__ = C
+            class A:
+                __init__ = B
+            log = [0]
+            a = A([1])
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'int' on line 8");
+
+        yield return Case(
+            "Init_ClassWhoseInitIsAClassWithPrintAsInit",
+            """
+            class C:
+                __init__ = print
+            class B:
+                __init__ = C
+            class A:
+                __init__ = B
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'C' on line 8");
+
+        yield return Case(
+            "Init_Print",
+            """
+            class A:
+                __init__ = print
+            log = [0]
+            a = A()
+            log = [type(a) == A]
+            """,
+            "[True]",
+            "");
+
+        yield return Case(
+            "Init_IntAssignedToTheClassLater",
+            """
+            class A:
+                def __init__(self):
+                    self.v = 1
+            log = [0]
+            A.__init__ = 5
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'int' object is not callable on line 6");
+
+        yield return Case(
+            "Init_Dict",
+            """
+            class A:
+                __init__ = {}
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'dict' object is not callable on line 4");
+
+        yield return Case(
+            "Init_Float",
+            """
+            class A:
+                __init__ = 2.5
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'float' object is not callable on line 4");
+
+        yield return Case(
+            "Init_Bool",
+            """
+            class A:
+                __init__ = True
+            log = [0]
+            a = A()
+            """,
+            "[0]",
+            "TypeError: 'bool' object is not callable on line 4");
+
+        yield return Case(
+            "Init_BuiltInTypeRange",
+            """
+            class A:
+                __init__ = range
+            log = [0]
+            a = A(3)
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'range' on line 4");
+
+        yield return Case(
+            "Init_BuiltInFunctionReturningAnIterator",
+            """
+            class A:
+                __init__ = iter
+            log = [0]
+            a = A([1])
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'list_iterator' on line 4");
+
+        yield return Case(
+            "Init_SetMethodReturningNone",
+            """
+            class A:
+                __init__ = {1}.add
+            log = [0]
+            a = A(2)
+            log.append(type(a) == A)
+            """,
+            "[0, True]",
+            "");
+
+        yield return Case(
+            "Init_DictMethodReturningNone",
+            """
+            class A:
+                __init__ = {1: 2}.get
+            log = [0]
+            a = A(5)
+            log.append(type(a) == A)
+            """,
+            "[0, True]",
+            "");
+
+        yield return Case(
+            "Init_DictMethodReturningAValue",
+            """
+            class A:
+                __init__ = {1: 2}.get
+            log = [0]
+            a = A(1)
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'int' on line 4");
+
+        yield return Case(
+            "Init_ClassCalledInAFunction",
+            """
+            class B:
+                def __init__(self):
+                    log.append('b')
+            class A:
+                __init__ = B
+            log = [0]
+            def f():
+                return A()
+            f()
+            """,
+            "[0, 'b']",
+            "TypeError: __init__() should return None, not 'B' on line 8");
+
+        yield return Case(
+            "Init_IntCalledOnASecondLine",
+            """
+            class A:
+                __init__ = 5
+            log = [0]
+            def f():
+                x = 1
+                return A(
+                    1)
+            f()
+            """,
+            "[0]",
+            "TypeError: 'int' object is not callable on line 6");
+
+        yield return Case(
+            "Init_BuiltInFunctionAbs",
+            """
+            class A:
+                __init__ = abs
+            log = [0]
+            a = A(-1)
+            """,
+            "[0]",
+            "TypeError: __init__() should return None, not 'int' on line 4");
+
+        yield return Case(
+            "Init_BuiltInFunctionThatRaises",
+            """
+            class A:
+                __init__ = len
+            log = [0]
+            a = A(5)
+            """,
+            "[0]",
+            "TypeError: object of type 'int' has no len() on line 4");
     }
 
     #endregion

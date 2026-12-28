@@ -1,5 +1,6 @@
 """Programs for classes: what a class body may hold, where its names come from, private names,
-construction, and the type of every kind of value.
+construction (with an `__init__` that is a function, a built-in, a class or a value that can't be
+called), and the type of every kind of value.
 
 A class body is given assignments, loops, conditions, methods, nested classes and `global` and
 `nonlocal` declarations over a handful of names, which are also module variables, variables of the
@@ -24,6 +25,12 @@ CLASS_NAMES = ["A", "B", "_C", "D_", "__E"]
 NESTED_CLASS_NAMES = ["Inner", "__Hid"]
 # What a class body sets by itself, which a script can also assign or declare.
 IMPLICIT_NAMES = ["__qualname__", "__module__", "__doc__"]
+# What a class can hold as `__init__` besides a function it defines. Python calls any of them, with
+# the arguments alone unless it is a function. `show` is one, and takes the instance. `Counted`
+# has an `__init__` of its own, which then runs, and `Chained` has `Counted` as its `__init__`.
+INIT_VALUES = ["5", "None", "'text'", "[1]", "len", "abs", "list", "int", "bool", "type", "range", "log.append",
+               "[3].pop", "{1: 2}.get", "{1}.add", "Other", "Other", "Counted", "Chained", "show"]
+INIT_ARGUMENTS = ["", "", "1", "[1, 2]", "'7'", "None", "1, 2"]
 
 # A program is one script in the format of the modules suite, whose runner gives the script the
 # `__name__` of a main script. A class takes its `__module__` from that.
@@ -37,6 +44,11 @@ def show(value):
     return name
 class Other:
     tag = 'other'
+class Counted:
+    def __init__(self):
+        log.append('counted')
+class Chained:
+    __init__ = Counted
 """
 
 
@@ -72,6 +84,8 @@ class ClassInfo:
         self.methods: list[str] = []
         self.declared: set[str] = set()
         self.has_init = False
+        self.init_value: str | None = None  # what `__init__` is, when it isn't a function written here
+        self.init_is_sure = True  # False once an `__init__` is written where a branch or loop may skip it
         self.sets_doc = False
         self.nested: list[tuple[str, ClassInfo]] = []
 
@@ -117,14 +131,22 @@ def write_method(writer: Writer, info: ClassInfo, depth: int, likely: list[str],
     info.methods.append(name)
 
 
-def write_initializer(writer: Writer, info: ClassInfo, depth: int, likely: list[str]) -> None:
+def write_initializer(writer: Writer, info: ClassInfo, depth: int, likely: list[str], nested: bool) -> None:
     rng = writer.rng
+    info.has_init = True
+    # One in a branch or a loop may not run, and then an earlier `__init__` or none is the class's.
+    info.init_is_sure = not nested
+    if rng.random() < .3:
+        # Now and then a name of the body, which holds an int or a nested class.
+        info.init_value = rng.choice(INIT_VALUES + likely[-2:])
+        writer.add(f"__init__ = {info.init_value}", depth)
+        return
+    info.init_value = None
     writer.add("def __init__(self):", depth)
     for _ in range(rng.randrange(1, 3)):
         writer.add(f"self.{rng.choice(NAMES)} = {expression(rng, likely)}", depth + 1)
     if rng.random() < .25:
         writer.add(f"return {rng.choice(['None', 'None', '5', 'self', '[1]', 'False'])}", depth + 1)
-    info.has_init = True
 
 
 def write_statement(writer: Writer, info: ClassInfo, depth: int, likely: list[str], function_locals: list[str],
@@ -176,7 +198,7 @@ def write_statement(writer: Writer, info: ClassInfo, depth: int, likely: list[st
             info.nested.append((name, write_class(writer, name, depth, level + 1, function_locals, likely)))
             info.sure.append(name)
     elif kind == "init":
-        write_initializer(writer, info, depth, likely)
+        write_initializer(writer, info, depth, likely, nested)
     elif kind == "implicit" and not nested:
         target = rng.choice(IMPLICIT_NAMES)
         writer.add(f"{target} = '{target.strip('_')} of {info.name}'", depth)
@@ -235,7 +257,16 @@ def observe(writer: Writer, reference: str, info: ClassInfo, depth: int) -> None
             observe(writer, f"{reference}.{mangle(name, nested_name)}", nested_info, depth)
 
     instance = f"i{writer.number()}"
-    writer.add(f"{instance} = {reference}()", depth)
+    # A call with the wrong number of arguments to a function is worded differently, so one that
+    # ends in a function gets none. A name of the body may hold a class with such an `__init__`.
+    arguments = ""
+    if info.init_value == "int" and info.init_is_sure:
+        # Chow's int() takes no base and words a value it can't convert differently, both listed.
+        arguments = rng.choice(["", "1", "'7'"])
+    elif (info.init_is_sure and info.init_value in INIT_VALUES
+          and info.init_value not in ["show", "Counted", "Chained"]):
+        arguments = rng.choice(INIT_ARGUMENTS)
+    writer.add(f"{instance} = {reference}({arguments})", depth)
     writer.add(f"log.append([type({instance}) is {reference}, {instance}.__class__ is {reference}, "
                f"type({instance}).__name__])", depth)
     # One that a branch or a loop may have assigned, and now and then one that nothing did.

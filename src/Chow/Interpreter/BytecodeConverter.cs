@@ -20,13 +20,23 @@ namespace Chow.Interpreter
 
             var tokenStream = TokenizeSourceCode(sourceCode, names);
 
-            var astRoot = CreateAbstractSyntaxTree(tokenStream, names);
+            // 2.) Syntax Analysis
+            var parser = new Parser(tokenStream, names);
+            var astRoot = parser.BuildAst();
 
             // Mutates abstract syntax tree for scope resolution
             AnalyzeAstSemantics(astRoot);
 
-            var chunk = CompileFromAst(astRoot, names);
-            return chunk;
+            // 4.) Bytecode Compilation
+            // Which strings CPython has interned decides the order of a constant set and nothing
+            // else, so a program with no set display is compiled without keeping track of them.
+            var hasSetDisplay = parser.HasSetDisplay;
+            var compiler = new Compiler(
+                astRoot,
+                names,
+                hasSetDisplay ? parser.PrivateNames : null,
+                hasSetDisplay ? parser.CreateConstantNames() : null);
+            return compiler.CompileRoot();
         }
 
         // 1.) Lexical Analysis
@@ -38,29 +48,12 @@ namespace Chow.Interpreter
             return tokenStream;
         }
 
-        //  2.) Syntax Analysis
-        static Node CreateAbstractSyntaxTree(ITokenStream tokenStream, HashSet<string> names)
-        {
-
-            var parser = new Parser(tokenStream, names);
-            var syntaxTreeRoot = parser.BuildAst();
-            return syntaxTreeRoot;
-        }
-
         // 3.) Semantic Analysis
         static void AnalyzeAstSemantics(Node astRoot)
         {
 
             var semanticAnalyzer = new SemanticAnalyzer(astRoot);
             semanticAnalyzer.Analyze();
-        }
-
-        // 4.) Bytecode Compilation
-        static BytecodeChunk CompileFromAst(Node astRoot, HashSet<string> programNames)
-        {
-            var compiler = new Compiler(astRoot, programNames);
-            var chunk = compiler.CompileRoot();
-            return chunk;
         }
     }
 }

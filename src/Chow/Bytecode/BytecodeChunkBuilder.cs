@@ -91,6 +91,15 @@ namespace Chow.Bytecode
             return _constPool.Count - 1;
         }
 
+        /// <summary>
+        /// Puts another constant in a slot that instructions already refer to. For a frozenset whose
+        /// order is only known once the code around it has been compiled.
+        /// </summary>
+        public void ReplaceConstant(int constIndex, SourceValue newConst)
+        {
+            _constPool[constIndex] = newConst;
+        }
+
         #endregion
 
         #region Variable Name Methods
