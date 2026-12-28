@@ -1,0 +1,17 @@
+{
+  "name": "com.sebastianbathrick.chow",
+  "version": "0.1.0",
+  "displayName": "Chow",
+  "description": "Python-style scripting for Unity games, built on the Chow interpreter. Scripts reach only the objects and members you choose to share with them.",
+  "unity": "6000.0",
+  "keywords": [
+    "scripting",
+    "python",
+    "modding"
+  ],
+  "author": {
+    "name": "Sebastian Bathrick",
+    "url": "https://github.com/SebastianBathrick/Chow"
+  },
+  "license": "MIT"
+}
