@@ -139,13 +139,13 @@ namespace Chow.Interpreter.Compilation
                     : null;
         }
 
-        // (CPython: compiler_class) A class body sets __module__ and __qualname__ before anything
-        // else, and __doc__ if it starts with a string. Its last instruction makes the class of
+        // (CPython: compiler_class) A class body has its __module__ and __qualname__ before anything
+        // else, and its __doc__ if it starts with a string. Its last instruction makes the class of
         // everything the body assigned.
         // __module__, __qualname__ and __doc__, which every class body assigns or is given.
         const int ImplicitClassVariableCount = 3;
 
-        BytecodeChunk CompileClassBody()
+        ClassDefinition CompileClassDefinition()
         {
             if (!(_root is ClassNode classNode))
             {
@@ -155,11 +155,18 @@ namespace Chow.Interpreter.Compilation
             var line = classNode.LineNumber;
             var statements = classNode.Body.Statements;
 
-            AddImplicitClassRead(classNode, SourceObjectConsts.ModuleNameVariable, line);
-            AddImplicitClassAssign(classNode, SourceObjectConsts.ClassModuleAttribute, line);
+            // The VM gives a body these names itself (see ClassDefinition). A body that sends one
+            // of them elsewhere assigns them with instructions, to wherever each one goes.
+            var isSetByInstructions = classNode.ImplicitNameScopes != null;
 
-            AddConstantRead(new SourceValue(_qualifiedName), line);
-            AddImplicitClassAssign(classNode, SourceObjectConsts.QualifiedNameAttribute, line);
+            if (isSetByInstructions)
+            {
+                AddImplicitClassRead(classNode, SourceObjectConsts.ModuleNameVariable, line);
+                AddImplicitClassAssign(classNode, SourceObjectConsts.ClassModuleAttribute, line);
+
+                AddConstantRead(new SourceValue(_qualifiedName), line);
+                AddImplicitClassAssign(classNode, SourceObjectConsts.QualifiedNameAttribute, line);
+            }
 
             // (CPython: compiler_set_qualname) A qualified name with nothing in front of it is the
             // class's name itself, the object the parser interned.
@@ -179,8 +186,12 @@ namespace Chow.Interpreter.Compilation
                     NoteStringConstant(docstring);
                 }
 
-                AddConstantRead(new SourceValue(docstring), statements[0].LineNumber);
-                AddImplicitClassAssign(classNode, SourceObjectConsts.ModuleDocVariable, statements[0].LineNumber);
+                if (isSetByInstructions)
+                {
+                    AddConstantRead(new SourceValue(docstring), statements[0].LineNumber);
+                    AddImplicitClassAssign(classNode, SourceObjectConsts.ModuleDocVariable, statements[0].LineNumber);
+                }
+
                 firstStatement = 1;
             }
 
@@ -189,15 +200,27 @@ namespace Chow.Interpreter.Compilation
                 CompileTargetNode(statements[i]);
             }
 
-            var nameIdx = _bytecodeChunk.RegisterConstant(new SourceValue(classNode.ClassName));
-            _bytecodeChunk.Add(OperationCode.BuildClass, line, nameIdx);
+            _bytecodeChunk.Add(OperationCode.BuildClass, line);
 
             if (_codeStrings != null)
             {
                 InternStrings();
             }
 
-            return _bytecodeChunk.Build();
+            // Every name the body's code uses is in the chunk's names, attributes included, so
+            // these two can be true for a body that never assigns the variable. That only costs.
+            var namesQualifiedName = _bytecodeChunk.FindVariableName(SourceObjectConsts.QualifiedNameAttribute) >= 0;
+            var namesDoc = _bytecodeChunk.FindVariableName(SourceObjectConsts.ModuleDocVariable) >= 0;
+
+            return new ClassDefinition(
+                classNode.ClassName,
+                _qualifiedName,
+                docstring,
+                _bytecodeChunk.Build(),
+                classNode.LocalNames.Count + ImplicitClassVariableCount,
+                isSetByInstructions,
+                namesQualifiedName,
+                namesDoc);
         }
 
         // A name the class body uses without the source saying so is a plain variable of the body,
@@ -433,10 +456,7 @@ namespace Chow.Interpreter.Compilation
                 CollectEnclosingLocals(),
                 GetQualifiedName(classNode.ClassName, classNode.Resolution));
 
-            var def = new ClassDefinition(
-                classNode.ClassName,
-                bodyCompiler.CompileClassBody(),
-                classNode.LocalNames.Count + ImplicitClassVariableCount);
+            var def = bodyCompiler.CompileClassDefinition();
             var defConstIdx = _bytecodeChunk.RegisterConstant(new SourceValue(def));
 
             // (CPython: compiler_class) The class's name is a constant of the code around it, loaded

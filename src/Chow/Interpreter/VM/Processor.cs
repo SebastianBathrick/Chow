@@ -262,7 +262,7 @@ namespace Chow.Interpreter.VM
                         advance = StayAtInstruction;
                         break;
                     case OperationCode.BuildClass:
-                        ExecuteBuildClass(instr.Operand);
+                        ExecuteBuildClass();
                         advance = StayAtInstruction;
                         break;
                     case OperationCode.PushClassBodyValue:
@@ -1402,7 +1402,8 @@ namespace Chow.Interpreter.VM
 
         void ExecuteBeginClass(int operand)
         {
-            var definition = (ClassDefinition)_valStack.Pop().ToObject();
+            // The definition stays on the stack, under whatever the body puts there, for BuildClass.
+            var definition = (ClassDefinition)_valStack.Peek().ToObject();
 
             // Checked while the class statement is still the current instruction, so the error
             // reports its line. A class body counts as a call, as it does in CPython.
@@ -1414,24 +1415,56 @@ namespace Chow.Interpreter.VM
             // instruction once BuildClass has left the class on the stack.
             _callStack.MoveToNextInstruction();
             _callStack.EnterClassBody(definition.BodyChunk, enclosing, definition.VariableCount);
+
+            if (!definition.IsSetByInstructions)
+            {
+                SetImplicitClassNames(definition);
+            }
         }
 
-        void ExecuteBuildClass(int operand)
+        // (CPython: compiler_class) What a class body assigns before its first statement, in the
+        // same order. __qualname__ is left out when the body's code can't tell: BuildClass takes it
+        // from the definition.
+        void SetImplicitClassNames(ClassDefinition definition)
         {
-            var name = _callStack.CurrentBytecodeChunk.ReadConstant(operand).ToString();
+            var bodyScope = _callStack.CurrentScope;
+            var value = GetModuleName();
+
+            bodyScope.AssignVariableValue(SourceObjectConsts.ClassModuleAttribute, ref value);
+
+            if (definition.BodyNamesQualifiedName)
+            {
+                value = new SourceValue(definition.QualifiedName);
+                bodyScope.AssignVariableValue(SourceObjectConsts.QualifiedNameAttribute, ref value);
+            }
+
+            if (definition.Docstring != null)
+            {
+                value = new SourceValue(definition.Docstring);
+                bodyScope.AssignVariableValue(SourceObjectConsts.ModuleDocVariable, ref value);
+            }
+        }
+
+        void ExecuteBuildClass()
+        {
             // The body's scope ends here and nothing else refers to it, so the class takes its
             // variables as they are.
             var bodyVariables = _callStack.CurrentScope.TakeVariables();
 
+            // Every statement of the body has taken its values off again, so this is what
+            // BeginClass left.
+            var definition = (ClassDefinition)_valStack.Pop().ToObject();
+
             // (CPython: type_new) A body that sent its __module__ elsewhere, by declaring it global or
             // nonlocal, still makes a class that has one.
-            if (!bodyVariables.ContainsKey(SourceObjectConsts.ClassModuleAttribute))
+            if (definition.IsSetByInstructions
+                && !bodyVariables.ContainsKey(SourceObjectConsts.ClassModuleAttribute))
             {
                 bodyVariables.Add(SourceObjectConsts.ClassModuleAttribute, GetModuleName());
             }
 
             // Made while the body is still the current frame, so an error reports the class's line.
-            var sourceClass = SourceClass.FromBody(name, bodyVariables);
+            var sourceClass = SourceClass.FromBody(definition, bodyVariables);
 
             _callStack.ExitFunctionCall();
             _valStack.Push(new SourceValue(sourceClass));

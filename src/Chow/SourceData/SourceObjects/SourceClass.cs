@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Chow.Bytecode;
 using Chow.Code;
 using Chow.Interpreter.Exceptions;
 using Chow.StandardLibrary.BuiltIns;
@@ -55,6 +56,30 @@ namespace Chow.SourceData
             Name = name;
             QualifiedName = qualifiedName;
             _attributes = attributes;
+        }
+
+        /// <summary>
+        /// (CPython: type_new) Makes the class <paramref name="definition"/> describes of the
+        /// variables its body assigned. Looks for the body's <c>__qualname__</c> and <c>__doc__</c>
+        /// only where the definition says the body could have set them.
+        /// </summary>
+        /// <param name="definition">The class statement.</param>
+        /// <param name="bodyVariables">What the body assigned. The class keeps this dictionary.</param>
+        public static SourceClass FromBody(ClassDefinition definition, Dictionary<string, SourceValue> bodyVariables)
+        {
+            if (definition.IsSetByInstructions || definition.BodyNamesQualifiedName)
+            {
+                return FromBody(definition.Name, bodyVariables);
+            }
+
+            // A docstring was set when the body began, and nothing can take a variable out again.
+            if (definition.Docstring == null
+                && !(definition.BodyNamesDoc && bodyVariables.ContainsKey(SourceObjectConsts.ModuleDocVariable)))
+            {
+                bodyVariables.Add(SourceObjectConsts.ModuleDocVariable, SourceValue.None);
+            }
+
+            return new SourceClass(definition.Name, definition.QualifiedName, bodyVariables);
         }
 
         /// <summary>

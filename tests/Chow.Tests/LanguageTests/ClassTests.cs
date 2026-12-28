@@ -20,6 +20,7 @@ public class ClassTests
     [TestCaseSource(nameof(ConstructionCases))]
     [TestCaseSource(nameof(TypeCases))]
     [TestCaseSource(nameof(ImplicitNameCases))]
+    [TestCaseSource(nameof(PlainBodyNameCases))]
     public void Run_Script_MatchesPython(string program, string expectedLog, string expectedError)
     {
         var scope = new ChowScope();
@@ -277,6 +278,23 @@ public class ClassTests
 
             // Anywhere but first, a string is a statement like any other.
             Assert.That(codesOfLaterString, Does.Contain(OperationCode.Pop));
+        });
+    }
+
+    [Test]
+    public void Compile_ClassBody_AssignsItsImplicitNamesOnlyWhenOneGoesElsewhere()
+    {
+        var plain = CompileClassBody("class A:\n    'text'\n");
+        var sentElsewhere = CompileClassBody("class A:\n    global __module__\n    'text'\n");
+
+        Assert.Multiple(() =>
+        {
+            // The VM sets the names of a plain body from its definition.
+            Assert.That(plain, Is.EqualTo(new[] { OperationCode.BuildClass }));
+
+            // Reads __name__, then assigns __module__ where the body declared it.
+            Assert.That(sentElsewhere, Does.Contain(OperationCode.PushClassBodyValue));
+            Assert.That(sentElsewhere, Does.Contain(OperationCode.AssignGlobal));
         });
     }
 
@@ -3354,6 +3372,223 @@ public class ClassTests
             "['__main__', '__main__', '__main__']",
             "");
 
+    }
+
+    #endregion
+
+    #region __module__, __qualname__ and __doc__ of a body that sends none of them elsewhere
+
+    // The VM gives such a body its names without running instructions for them, and looks for a
+    // __qualname__ or a __doc__ of the body's own only where its code names one.
+    static IEnumerable<TestCaseData> PlainBodyNameCases()
+    {
+        yield return Case(
+            "PlainBody_BodyReadsQualnameAndModule",
+            """
+            class A:
+                x = __qualname__
+                y = __module__
+            log = [A.x, A.y, A.__qualname__, A.__module__, A.__doc__]
+            """,
+            "['A', '__main__', 'A', '__main__', None]",
+            "");
+
+        yield return Case(
+            "PlainBody_QualnameAssigned",
+            """
+            class A:
+                __qualname__ = 'Zed'
+            log = [A.__name__, A.__qualname__]
+            """,
+            "['A', 'Zed']",
+            "");
+
+        yield return Case(
+            "PlainBody_QualnameAugmented",
+            """
+            class A:
+                __qualname__ += '.more'
+            log = [A.__name__, A.__qualname__]
+            """,
+            "['A', 'A.more']",
+            "");
+
+        yield return Case(
+            "PlainBody_QualnameNotAStringAfterOtherStatements",
+            """
+            log = []
+            class A:
+                x = 1
+                log.append(x)
+                __qualname__ = None
+            """,
+            "[1]",
+            "TypeError: type __qualname__ must be a str, not NoneType on line 2");
+
+        yield return Case(
+            "PlainBody_DocAssignedWithoutADocstring",
+            """
+            class A:
+                __doc__ = 'later'
+            log = [A.__doc__]
+            """,
+            "['later']",
+            "");
+
+        yield return Case(
+            "PlainBody_DocAssignedAfterADocstring",
+            """
+            class A:
+                'first'
+                __doc__ = 'later'
+            log = [A.__doc__]
+            """,
+            "['later']",
+            "");
+
+        yield return Case(
+            "PlainBody_DocstringReadThenSetToNone",
+            """
+            class A:
+                'first'
+                x = __doc__
+                __doc__ = None
+            log = [A.x, A.__doc__]
+            """,
+            "['first', None]",
+            "");
+
+        yield return Case(
+            "PlainBody_DocAssignmentThatNeverRuns",
+            """
+            class A:
+                if 0:
+                    __doc__ = 'never'
+            log = [A.__doc__]
+            """,
+            "[None]",
+            "");
+
+        yield return Case(
+            "PlainBody_OnlyAttributesNamedLikeImplicitNames",
+            """
+            class Other:
+                pass
+            class A:
+                z = Other.__qualname__
+                w = Other.__doc__
+            log = [A.z, A.w, A.__doc__, A.__qualname__]
+            """,
+            "['Other', None, None, 'A']",
+            "");
+
+        yield return Case(
+            "PlainBody_ModuleAssigned",
+            """
+            class A:
+                x = __module__
+                __module__ = 7
+            log = [A.x, A.__module__]
+            """,
+            "['__main__', 7]",
+            "");
+
+        yield return Case(
+            "PlainBody_NameAssignedInBody",
+            """
+            class A:
+                x = __name__
+                __name__ = 'inner'
+                y = __name__
+            log = [A.x, A.y, A.__name__, A.__module__]
+            """,
+            "['__main__', 'inner', 'A', '__main__']",
+            "");
+
+        yield return Case(
+            "PlainBody_ModuleNameReassignedBeforeTheClass",
+            """
+            __name__ = 'renamed'
+            class A:
+                pass
+            log = [A.__module__, __name__]
+            """,
+            "['renamed', 'renamed']",
+            "");
+
+        yield return Case(
+            "PlainBody_ClassInALoopSetsItsQualnameOnce",
+            """
+            log = []
+            for i in range(3):
+                class A:
+                    n = i
+                    if i == 1:
+                        __qualname__ = 'One'
+                log.append([A.n, A.__qualname__, A.__doc__])
+            """,
+            "[[0, 'A', None], [1, 'One', None], [2, 'A', None]]",
+            "");
+
+        yield return Case(
+            "PlainBody_ClassInNestedLoopsWithContinueAndBreak",
+            """
+            log = []
+            for i in [1, 2]:
+                for j in [3, 4, 5]:
+                    class A:
+                        v = i * j
+                    log.append(A.v)
+                    if j == 3:
+                        continue
+                    break
+            """,
+            "[3, 4, 6, 8]",
+            "");
+
+        yield return Case(
+            "PlainBody_NestedClassesReadTheirQualnames",
+            """
+            def f():
+                class B:
+                    'bdoc'
+                    class C:
+                        x = __qualname__
+                    y = __qualname__
+                return B
+            B = f()
+            log = [B.__qualname__, B.C.__qualname__, B.C.x, B.y, B.__doc__, B.C.__doc__, B.C.__module__]
+            """,
+            "['f.<locals>.B', 'f.<locals>.B.C', 'f.<locals>.B.C', 'f.<locals>.B', 'bdoc', None, '__main__']",
+            "");
+
+        yield return Case(
+            "PlainBody_RecursiveFunctionMakesAClassPerCall",
+            """
+            def f(n):
+                class A:
+                    depth = n
+                    if n > 0:
+                        inner = f(n - 1)
+                return A
+            A = f(3)
+            log = [A.depth, A.inner.inner.depth, A.inner.__qualname__]
+            """,
+            "[3, 1, 'f.<locals>.A']",
+            "");
+
+        yield return Case(
+            "PlainBody_ClassBodyFailsInsideALoop",
+            """
+            log = []
+            for i in range(3):
+                class A:
+                    log.append(i)
+                    if i == 1:
+                        x = missing
+            """,
+            "[0, 1]",
+            "NameError: name 'missing' is not defined on line 6");
     }
 
     #endregion
