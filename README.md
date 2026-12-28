@@ -8,17 +8,19 @@
 
 **Lightweight Python-style scripting for .NET. One small DLL, no dependencies, works with Native AOT.**
 
-A Python sublanguage interpreter written entirely in C# for embedding in .NET projects. It provides a scripting environment featuring OOP, LEGB-enforced scope, closures, and more. Chow targets .NET Standard 2.0 and has no external dependencies.
+A Python sublanguage interpreter written entirely in C# for embedding in .NET projects. It provides a scripting environment featuring OOP, LEGB-enforced scope, closures and more. Chow targets .NET Standard 2.0 and has no external dependencies.
 
 ## Use Cases
-- Run Python-style scripts in your .NET application that can only reach the .NET objects and functions you share with them.
-- Mix native .NET objects and functions with Chow code.
-- Support scripting in .NET applications, allowing users to customize their applications using Chow (e.g., Unity/Godot games).
-- Write frontend Python code for your Blazor applications.
-- Add functionality to an application after it's already built using Chow scripts (even AOT-compiled applications).
+
+* Run Python-style scripts in your .NET application that can only reach the .NET objects and functions you share with them.
+* Mix native .NET objects and functions with Chow code.
+* Allow users to customize .NET applications with support for scripting (e.g., Unity/Godot games).
+* Write frontend Python code for your Blazor applications.
+* Dynamically compile and run code inside active runtimes.
 
 ## Features
-The following is a list of features already implemented in Chow.
+
+The following is an overview of Chow's current features:
 
 ### API
 
@@ -26,110 +28,104 @@ The following is a list of features already implemented in Chow.
 - Compile once, run many times (precompiled `ChowProgram`s).
 - AOT compatibility.
 - Interoperable .NET and Chow objects and variables.
-- Separate, managed Chow scopes (e.g., variables, functions, etc.).
+- Independently managed Chow scopes (e.g., variables, functions, etc.).
 - .NET delegate calls in Chow.
-- Modules and packages made in .NET, with no files needed, for Chow code to import.
+- Modules and packages defined in .NET (independent of the file system).
 
 ### Data Types
 
-- int (of any size, as in Python), float, bool, str, None
-- list, dict, set, frozenset, range
-- dict views (keys(), values()) and iterators
-- functions (first-class objects)
-- classes and their instances
+- `int` (of any size, as in Python), `float`, `bool`, `str`, `None`
+- `list`, `dict`, `set`, `frozenset`, `range`
+- `dict` views (`keys()`, `values()`) and iterators
+- `function` (first-class objects)
+- `type`
 
 ### Literals
 
-- Numbers: 42, 3.14
-- Strings: "hello"
-- F-strings: f"hi {name}"
-- True, False, None
-- List [1, 2, 3], dict {"a": 1}, and set {1, 2} literals
-- Comments: # This is a comment
+- Numbers: `42`, `3.14`
+- Strings: `"hello"`
+- F-strings: `f"hi {name}"`
+- `True`, `False`, `None`
+- List `[1, 2, 3]`, dict `{"a": 1}` and set `{1, 2}` literals
+- Comments: `# This is a comment`
 
 ### Operators
 
-- Arithmetic: +  -  *  /  //  %  **
-- Comparison: ==  !=  <  <=  >  >=
-- Logical: and  or  not (short-circuit)
-- Identity/membership: is, in, not in
-- Bitwise on ints and bools: &  |  ^
-- Sets: |  &  -  ^, and subset comparisons <  <=  >  >=
-- Dict merge: |
-- Unary: -x, not x
-- Augmented assignment: +=  -=  *=  /=  //=  %=  **=  |=  &=  ^= on variables, items and attributes.
-  Lists, sets and dicts are changed in place, as in Python
+- Arithmetic: `+` `-` `*` `/` `//` `%` `**`
+- Comparison: `==` `!=` `<` `<=` `>` `>=`
+- Logical: `and`, `or`, `not`
+- Identity/membership: `is`, `in`, `not in`
+- Bitwise on `int`s and `bool`s: `&` `|` `^`
+- Sets: `|` `&` `-` `^` and subset comparisons `<` `<=` `>` `>=`
+- Dict merge: `|`
+- Unary: `-x`, `not x`
+- Augmented assignment: `+=` `-=` `*=` `/=` `//=` `%=` `**=` `|=` `&=` `^=`
 
 ### Variables & Scope
 
 - Assignment, function-level scoping (LEGB lookup)
-- Reading a function's variable before it is assigned raises UnboundLocalError, as in Python
-- global and nonlocal declarations
+- Reading a function's variable before it is assigned raises `UnboundLocalError`, as in Python
+- `global` and `nonlocal` declarations
 
 ### Control Flow
 
-- if / elif / else
-- while loops
-- for ... in ... loops, with an optional else
-- break, continue, pass
+- `if`, `elif`, `else`
+- `while` loops
+- `for ... in ...` loops, with an optional `else`
+- `break`, `continue`, `pass`
 
 ### Functions
-- def with parameters and return
+
+- Parameters
+- Return values
 - Closures (capture enclosing variables live)
 - First-class — pass and store functions as values
 
 ### Classes
-- class declarations with an `__init__` constructor
-- instance fields assigned through `self`
-- methods (`self` is an explicit first parameter, as in Python)
-- class-level variables, readable through the class or an instance
-- a class body runs as code: it can hold any statement, and sees names by Python's rules
-- private names: `__x` inside a class is stored as `_ClassName__x`
-- `type(x)` and `x.__class__` for every value, and `__name__`, `__qualname__`, `__module__` and
-  `__doc__` on classes
-- Not supported: inheritance, `super()`, decorators such as `@classmethod`/`@staticmethod`, and
-  dunder dispatch (`__str__`, `__eq__`, `__len__`)
+
+- User-defined class declarations
+- `__init__` initializer
+- Instance fields (prefixed with `self`)
+- Methods
+- Class-level variables
+- `__name__`, `__qualname__`, `__module__` and `__doc__`
 
 ### Modules
-- import a.b as c, and from a import b as c, anywhere in the code
-- Packages, packages in packages, and modules that import each other
-- A module's code runs once, the first time it is imported
-- Not supported: import *, relative imports, and Python's standard library
+
+- `import a.b as c` and `from a import b as c`
+- Packages
+- Top-level code
 
 ### Lists
-- Indexing, negative indices, slicing (a[1:5:2]), assignment, iteration
-- Methods: append, insert, pop, remove, reverse, clear
-- Membership (in), structural equality, len()
+
+- Indexing, negative indices, slicing (`a[1:5:2]`), assignment, iteration
+- Methods: `append`, `insert`, `pop`, `remove`, `reverse`, `clear`
+- Membership (`in`), structural equality, `len()`
 
 ### Dictionaries
-- Key access/assignment, membership (in), structural equality, len(), merge (|)
-- Iteration in insertion order (for k in d, list(d), etc.)
-- Methods: clear, get, keys, pop, setdefault, update, values
-- keys() and values() return live views of the dict
-- keys() views work like sets: | & - ^ with any iterable, comparisons with sets, and isdisjoint
-- Changing a dict while iterating it raises RuntimeError exactly when CPython does
+
+- Key access/assignment, membership (`in`), structural equality, `len()`, merge (`|`)
+- Iteration in insertion order (`for k in d`, `list(d)`, etc.)
+- Methods: `clear`, `get`, `keys`, `pop`, `setdefault`, `update`, `values`
+- `keys()` and `values()` return live views of the dict
 
 ### Sets
-- set and frozenset, with membership (in), equality between the two, len(), and iteration
-- Operators: union |, intersection &, difference -, symmetric difference ^, and subset
-  comparisons < <= > >=
-- Methods: add, clear, copy, difference, difference_update, discard, intersection,
-  intersection_update, isdisjoint, issubset, issuperset, pop, remove, symmetric_difference,
-  symmetric_difference_update, union, update (frozenset has only the non-mutating ones)
-- frozensets are hashable, so they can be set elements and dict keys
-- Iteration order matches CPython run with PYTHONHASHSEED=0
+
+- `set` and `frozenset`, with membership (`in`), equality between the two, `len()` and iteration
+- Methods: `add`, `clear`, `copy`, `difference`, `difference_update`, `discard`, `intersection`, `intersection_update`, `isdisjoint`, `issubset`, `issuperset`, `pop`, `remove`, `symmetric_difference`, `symmetric_difference_update`, `union`, `update` (`frozenset` has only the non-mutating ones)
 
 ### Ranges
-- range(stop), range(start, stop), range(start, stop, step)
+
+- `range(stop)`, `range(start, stop)`, `range(start, stop, step)`
 
 ### Iterators
-- iter(), next(), and reversed() return and advance lazy, single-use iterator objects
-  (list_iterator, range_iterator, dict_keyiterator, etc.), as in Python
-- Lists, ranges, strings, dicts, and dict views can all be reversed
+
+- `iter()` and `reversed()` return lazy, single-use iterator objects (`list_iterator`, `range_iterator`, `dict_keyiterator`, etc.), while `next()` advances an iterator and returns its next item, as in Python
+- Lists, ranges, strings, dicts and dict views can all be reversed
 
 ### Built-in Functions
-- print, input, clear, len, abs, round, min, max, range, iter, next, reversed, type, and type
-  constructors int, float, str, bool, list, dict, set, and frozenset.
+
+- `print`, `input`, `clear`, `len`, `abs`, `round`, `min`, `max`, `range`, `iter`, `next`, `reversed`, `type` and type constructors `int`, `float`, `str`, `bool`, `list`, `dict`, `set` and `frozenset`.
 
 ## Getting Started
 
@@ -162,7 +158,7 @@ ChowObject greeting = scope["greeting"];
 Console.WriteLine(greeting.ToString()); // Hello, world!
 ```
 
-**Work with ints of any size:**
+**Work with `int`s of any size:**
 
 ```csharp
 using System.Numerics;
@@ -179,7 +175,7 @@ Console.WriteLine(big);                 // 1000000000000000000000000000000000000
 long count = ChowEngine.Run("2 ** 40"); // an int that fits in 64 bits converts to a long
 ```
 
-A Chow int grows as a Python int does and never wraps at 64 bits. Converting one that doesn't fit to a `long` raises `OverflowError: Python int too large to convert to C long`, so read a result that may be large as a `BigInteger`.
+A Chow `int` grows as a Python `int` does, and never wraps at 64 bits. Converting one that doesn't fit to a `long` raises `OverflowError: Python int too large to convert to C long`, so read a result that may be large as a `BigInteger`.
 
 **Expose a .NET delegate to Chow code:**
 
@@ -295,7 +291,7 @@ ChowEngine.Run("print('Hello', 'world')", new ChowScope(), settings);
 Console.Write(output.ToString()); // Hello world
 ```
 
-A run uses `ChowConsole.Default`, the process's `Console.Out` and `Console.In`, unless its settings name another console. `ChowConsole.Null` discards output, and `ChowConsole.Create` also accepts a `TextReader` for `input` to read. To send output somewhere of your own, such as a game's log or a web page, derive from `ChowConsole`:
+A run uses `ChowConsole.Default`, the process's `Console.Out` and `Console.In` streams, unless its settings name another console. `ChowConsole.Null` discards output, and `ChowConsole.Create` also accepts a `TextReader` for `input` to read. To send output somewhere of your own, such as a game's log or a web page, derive from `ChowConsole`:
 
 ```csharp
 using Chow;
@@ -348,11 +344,11 @@ Both derive from `ChowException`, so catching it handles any Chow error. Each er
 
 ## Testing
 
-Chow is fuzz tested against CPython 3.11, the standard Python interpreter. Each run generates 20,000 random programs using dicts, sets, ints, floats, augmented assignment, modules and classes, runs them through both, and requires the same results. More than 3,500 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
+Chow is fuzz-tested against CPython 3.11, the standard Python interpreter. Each run generates 22,000 random programs using dicts, sets, ints, floats, augmented assignment, modules and classes, runs them through both and requires the same results. More than 3,500 tests also cover over 90% of the library's code. Every known difference from CPython is listed in [CPython differences](https://github.com/SebastianBathrick/Chow/blob/master/docs/CPYTHON_DIFFERENCES.md).
 
 ## Benchmarks
 
-Benchmarks live in [`benchmarks/`](https://github.com/SebastianBathrick/Chow/blob/master/benchmarks/README.md), with their own solution, `benchmarks/Chow.Benchmarks.slnx`. They are not part of `Chow.slnx` or of the NuGet package. They measure Chow on its own, and next to IronPython, MoonSharp and Jint.
+Benchmarks live in [`benchmarks/`](https://github.com/SebastianBathrick/Chow/blob/master/benchmarks/README.md), with their own solution, `benchmarks/Chow.Benchmarks.slnx`. They are not part of `Chow.slnx` or of the NuGet package. They benchmark Chow independently and against IronPython, MoonSharp and Jint.
 
 Those three libraries and BenchmarkDotNet are referenced by the benchmark projects only. The Chow package itself still has no dependencies.
 
