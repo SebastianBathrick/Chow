@@ -42,6 +42,12 @@ Fixed:
 - A set literal that holds the text of a class's name, of a name imported with from, or of a private name (such as '_A__x') is ordered as Python orders it.</PackageReleaseNotes>
     </PropertyGroup>
 
+    <!-- A Release build is what gets published. Without this the assembly records the full path
+         of the folder it was built in. -->
+    <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+        <PathMap>$(MSBuildProjectDirectory)=$(MSBuildProjectName)</PathMap>
+    </PropertyGroup>
+
     <ItemGroup>
         <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
             <_Parameter1>Chow.Tests</_Parameter1>
