@@ -1,4 +1,5 @@
 @page "/"
+@using System.Diagnostics
 @using System.Text
 @using Chow
 @inject IJSRuntime JS
@@ -22,23 +23,29 @@
         <div class="pane-header">
             <span class="pane-title">Console@(_isRunning ? " — running…" : "")</span>
             <div class="buttons">
+                <label class="option">
+                    <input type="checkbox" @bind="_showRunTime" />
+                    Show run time
+                </label>
                 <button class="btn" @onclick="ClearConsole">Clear console</button>
             </div>
         </div>
         <div class="console">
             @foreach (var segment in _console)
             {
-                <div class="@(segment.IsError ? "segment error" : "segment")">@segment.Text</div>
+                <div class="segment @segment.Style">@segment.Text</div>
             }
         </div>
     </section>
 </div>
 
 @code {
-    record ConsoleSegment(string Text, bool IsError);
+    // Style is a CSS class from Home.razor.css, or empty for what a script printed.
+    record ConsoleSegment(string Text, string Style = "");
 
     string src = string.Empty;
     bool _isRunning = false;
+    bool _showRunTime = false;
     readonly List<ConsoleSegment> _console = new();
 
     async Task RunCode()
@@ -51,7 +58,7 @@
         if (_console.Count > 0)
         {
             // separator between runs
-            _console.Add(new ConsoleSegment("────────────", IsError: false));
+            _console.Add(new ConsoleSegment("────────────"));
         }
 
         // Paint the "running" state before the synchronous, UI-blocking Run call: set the flag,
@@ -62,39 +69,62 @@
 
         // print, input and clear use System.Console by default, which has nothing attached in a
         // browser. A ChowConsole named in the run's settings takes them instead, for this run only.
-        var console = new PageConsole(this);
+        var stopwatch = new Stopwatch();
+        var console = new PageConsole(this, stopwatch);
         var settings = new ChowRunSettings().WithConsole(console);
         ConsoleSegment? error = null;
         try
         {
+            // Times compiling and running together, since Run does both.
+            stopwatch.Start();
             ChowEngine.Run(src, new ChowScope(), settings);
         }
         // ChowException covers every Chow error; Exception also catches a failing console or host
         // delegate, so every failure shows up in the console the same way.
         catch (Exception ex)
         {
-            error = new ConsoleSegment(ex.Message, IsError: true);
+            error = new ConsoleSegment(ex.Message, "error");
         }
         finally
         {
+            stopwatch.Stop();
             _isRunning = false;
         }
 
         // What the run printed, up to the error if there was one.
         if (console.Output.Length > 0)
         {
-            _console.Add(new ConsoleSegment(console.Output.TrimEnd('\n'), IsError: false));
+            _console.Add(new ConsoleSegment(console.Output.TrimEnd('\n')));
         }
 
         if (error is not null)
         {
             _console.Add(error);
         }
+
+        if (_showRunTime)
+        {
+            var outcome = error is null ? "Finished in " : "Stopped after ";
+            _console.Add(new ConsoleSegment(outcome + FormatRunTime(stopwatch.Elapsed), "time"));
+        }
+    }
+
+    // Browsers round their clock to 0.1 ms or more, so nothing finer is shown.
+    static string FormatRunTime(TimeSpan time)
+    {
+        if (time.TotalMilliseconds < 0.1)
+        {
+            return "less than 0.1 ms";
+        }
+
+        return time.TotalSeconds < 1
+            ? time.TotalMilliseconds.ToString("F1") + " ms"
+            : time.TotalSeconds.ToString("F2") + " s";
     }
 
     // This page as Chow's console. Only Write has to be overridden: without ReadLine, input()
     // returns an empty string, and without Clear, clear() does nothing.
-    sealed class PageConsole(Home page) : ChowConsole
+    sealed class PageConsole(Home page, Stopwatch stopwatch) : ChowConsole
     {
         readonly StringBuilder _output = new();
 
@@ -111,7 +141,18 @@
         public override string? ReadLine(string prompt)
         {
             var js = (IJSInProcessRuntime)page.JS;
-            return js.Invoke<string>("prompt", prompt);
+
+            // The script is waiting for the user here, which isn't time it took to run.
+            stopwatch.Stop();
+
+            try
+            {
+                return js.Invoke<string>("prompt", prompt);
+            }
+            finally
+            {
+                stopwatch.Start();
+            }
         }
 
         // clear() empties the console pane: what this run has printed, and earlier runs' output.

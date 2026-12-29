@@ -58,7 +58,19 @@ h1 {
 
 .buttons {
     display: flex;
+    align-items: center;
     gap: 0.5rem;
+}
+
+.option {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin-right: 0.25rem;
+    font-family: system-ui, sans-serif;
+    font-size: 0.85rem;
+    color: #d0d0d7;
+    cursor: pointer;
 }
 
 .btn {
@@ -123,6 +135,12 @@ h1 {
 
 .segment.error {
     color: #ff6b6b;
+}
+
+/* The page's own message, set apart from what the script printed. */
+.segment.time {
+    color: #9a9aa5;
+    font-style: italic;
 }
 
 @media (max-width: 720px) {
