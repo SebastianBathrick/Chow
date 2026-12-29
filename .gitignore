@@ -435,6 +435,8 @@ FodyWeavers.xsd
 .claude/
 .cursor/
 .agents/
+.codex/
+.junie/
 
 # Keep repository-owned guidance and automation files tracked
 .vscode/
