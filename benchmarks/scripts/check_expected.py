@@ -57,6 +57,23 @@ def run(name, driver, iterations):
             total += scope["total"]
         return total
 
+    if driver in ("ListIn", "DictIn"):
+        exec(code, scope)
+        fields = ["health", "armor", "speed", "x", "y"]
+        numbers = list(range(100 if driver == "ListIn" else len(fields)))
+        total = 0
+        for i in range(iterations):
+            numbers[i % len(numbers)] = i % 1000
+            if driver == "ListIn":
+                total += scope["total"](list(numbers))
+            else:
+                total += scope["score"](dict(zip(fields, numbers)))
+        return total
+
+    if driver == "ListOut":
+        exec(code, scope)
+        return sum(sum(scope["make"](start)) for start in range(iterations))
+
     raise ValueError("unknown driver " + driver)
 
 

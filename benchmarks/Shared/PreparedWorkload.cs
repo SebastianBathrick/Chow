@@ -9,12 +9,19 @@ namespace Chow.Benchmarks.Engines
     /// </summary>
     public sealed class PreparedWorkload
     {
+        const int ListLength = 100;
+
+        static readonly string[] RecordFields = { "health", "armor", "speed", "x", "y" };
+
         readonly EngineAdapter _adapter;
         readonly Workload _workload;
         readonly string _source;
         readonly ScriptSession _session;
         readonly object _compiled;
         readonly Func<long, long> _step;
+        readonly Func<long[], long> _consume;
+        readonly Action<long, long[]> _produce;
+        readonly long[] _numbers;
 
         PreparedWorkload(EngineAdapter adapter, Workload workload)
         {
@@ -38,6 +45,21 @@ namespace Chow.Benchmarks.Engines
                 case WorkloadDriver.CallStep:
                     _session.Execute(_compiled);
                     _step = _session.BindFunction("step");
+                    break;
+                case WorkloadDriver.ListIn:
+                    _session.Execute(_compiled);
+                    _consume = _session.BindListFunction("total");
+                    _numbers = new long[ListLength];
+                    break;
+                case WorkloadDriver.ListOut:
+                    _session.Execute(_compiled);
+                    _produce = _session.BindListSource("make");
+                    _numbers = new long[ListLength];
+                    break;
+                case WorkloadDriver.DictIn:
+                    _session.Execute(_compiled);
+                    _consume = _session.BindRecordFunction("score", RecordFields);
+                    _numbers = new long[RecordFields.Length];
                     break;
             }
         }
@@ -95,6 +117,47 @@ namespace Chow.Benchmarks.Engines
                         _session.SetNumber("quantity", 3);
                         _session.Execute(_compiled);
                         total += _session.GetNumber("total");
+                    }
+
+                    return total;
+                }
+
+                case WorkloadDriver.ListIn:
+                case WorkloadDriver.DictIn:
+                {
+                    var consume = _consume;
+                    var numbers = _numbers;
+                    long total = 0;
+
+                    // Every run starts from the same numbers and every call gets different ones.
+                    for (var i = 0; i < numbers.Length; i++)
+                    {
+                        numbers[i] = i;
+                    }
+
+                    for (var i = 0; i < _workload.Iterations; i++)
+                    {
+                        numbers[i % numbers.Length] = i % 1000;
+                        total += consume(numbers);
+                    }
+
+                    return total;
+                }
+
+                case WorkloadDriver.ListOut:
+                {
+                    var produce = _produce;
+                    var numbers = _numbers;
+                    long total = 0;
+
+                    for (var i = 0; i < _workload.Iterations; i++)
+                    {
+                        produce(i, numbers);
+
+                        foreach (var number in numbers)
+                        {
+                            total += number;
+                        }
                     }
 
                     return total;

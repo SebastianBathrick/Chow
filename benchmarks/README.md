@@ -16,7 +16,7 @@ or the NuGet package, and `src/Chow` still has no dependencies: the packages lis
 |---|---|
 | `Chow.Benchmarks.Workloads` | The workloads: each one's script in Python, Lua and JavaScript, and the result all of them must give. Data only, references nothing. |
 | `Chow.Benchmarks` | Chow only, with BenchmarkDotNet: the workloads, Chow features the workloads can't use, and what a host pays around a run. |
-| `Chow.Benchmarks.Comparison` | The workloads on Chow, IronPython, MoonSharp and Jint, with BenchmarkDotNet. |
+| `Chow.Benchmarks.Comparison` | The workloads on Chow, IronPython, MoonSharp and Jint, with BenchmarkDotNet. Also the `verify` and `memory` commands. |
 | `Chow.Benchmarks.Portable` | A Stopwatch harness with no packages, for .NET Framework and Unity's Mono, and for comparing two builds of Chow. `Chow.Benchmarks.Portable.Aot` and `Chow.Benchmarks.Portable.Wasm` build the same source for Native AOT and WebAssembly. |
 | `Chow.Benchmarks.AotCheck` | Whether each library runs at all in a host published with Native AOT. Nothing is timed. |
 | `Shared/` | Source the projects above compile in: the small interface every library is measured through, and Chow's implementation of it. |
@@ -43,6 +43,9 @@ dotnet run -c Release --project benchmarks/Chow.Benchmarks.Comparison -- --filte
 dotnet run -c Release --project benchmarks/Chow.Benchmarks.Comparison -- --filter "*Interop*" --artifacts benchmarks/results/comparison
 dotnet run -c Release --project benchmarks/Chow.Benchmarks.Comparison -- --filter "*Startup*" --artifacts benchmarks/results/comparison
 
+# How much memory each library holds for every set of globals a host keeps.
+dotnet run -c Release --project benchmarks/Chow.Benchmarks.Comparison -- memory
+
 # Which libraries run under Native AOT.
 python benchmarks/scripts/aot_check.py
 ```
@@ -57,8 +60,8 @@ line in `manifest.txt` giving its category, how the host runs it, and its expect
 
 | Category | Workloads |
 |---|---|
-| Execution | `loop_sum`, `fib`, `closure_calls`, `list_fill_sum`, `dict_int_keys`, `dict_str_keys`, `string_build`, `sieve`, `method_calls`, `float_loop`, `collatz` |
-| Interop | `call_host` (the script calls a C# function), `call_script` (C# calls a script function), `set_run_get` (set two variables, run a precompiled snippet, read the result) |
+| Execution | `loop_sum`, `fib`, `closure_calls`, `list_fill_sum`, `dict_int_keys`, `dict_str_keys`, `string_build`, `sieve`, `method_calls`, `float_loop`, `collatz`, `top_level_loop` (a loop outside any function), `simulation` (a small battle between two teams: classes, lists, dictionaries and function calls together) |
+| Interop | `call_host` (the script calls a C# function), `call_script` (C# calls a script function), `set_run_get` (set two variables, run a precompiled snippet, read the result), `list_in` and `dict_in` (C# builds a list of 100 numbers or a record of five fields and passes it to a script function), `list_out` (C# reads the list of 100 numbers a script function returns) |
 | Startup | `startup_tiny` and `startup_program`: fresh globals, compile, run, read the result |
 
 The Python scripts are run by both Chow and IronPython, so they stay inside what both accept: no
@@ -81,6 +84,16 @@ doubles.
 - **Host functions** are registered as plain .NET delegates, the way each library's documentation
   shows first. MoonSharp and Jint also have lower-level callback types that skip argument
   conversion. Those are not used.
+- **Lists and records** are passed as the type the library's own scripts create, filled from the
+  host's numbers on every call: `ChowList` and `ChowDict`, IronPython's `PythonList` and
+  `PythonDictionary`, a MoonSharp `Table`, Jint's `JsArray` and `JsObject`. IronPython scripts can
+  also use a C# list directly, and Jint shows a C# array as a live view by default. Both skip the
+  copy, but the script gets a different type, and changing it changes the host's data, so neither
+  is used.
+- **Memory held** (`memory`) is how much the managed heap grows for each of 250 sets of globals
+  that are all kept. `empty` ones have run `startup_tiny` and `loaded` ones `startup_program`. The
+  compiled script is shared between them where the library allows it, which MoonSharp doesn't.
+  Machine code generated for a script isn't on the managed heap, so it isn't counted.
 - **Different languages.** IronPython runs the same source as Chow. MoonSharp and Jint run the
   same algorithm in Lua and JavaScript, which is not the same program: read those rows as "this
   task in that library's language", not as one interpreter against another.
@@ -89,7 +102,9 @@ doubles.
 - **No accidental slow paths.** Where one idiom hits a slow path particular to a library and an
   equally ordinary idiom doesn't, the script uses the second, and a comment in the script says
   so. `list_fill_sum.lua` appends by index for that reason: MoonSharp recomputes `#items` on
-  every append. Corrections to any port are welcome.
+  every append. `simulation` is loaded once and then called, because running the whole script again
+  redefines its class, and IronPython then has to work out every use of the class again.
+  Corrections to any port are welcome.
 - **Report losses.** A workload stays in the catalog whichever library wins it.
 
 ## Dependencies
@@ -155,7 +170,7 @@ with no trimmer hints, so it shows what a host gets before any library-specific 
 
 1. Write `Scripts/<name>.py`, `.lua` and `.js` in `Chow.Benchmarks.Workloads`. A script that is
    run by the `Script` driver leaves its result in the global `result`, and is run many times in
-   the same globals.
+   the same globals. `WorkloadDriver` in `Workload.cs` says what each other driver expects.
 2. Add its line to `manifest.txt` with an expected result of 0, run
    `python benchmarks/scripts/check_expected.py`, and put the value CPython prints in the manifest.
 3. Run `verify`. Every library has to give that value.

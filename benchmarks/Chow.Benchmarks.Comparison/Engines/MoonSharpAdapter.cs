@@ -17,6 +17,10 @@ namespace Chow.Benchmarks.Engines
         /// <inheritdoc />
         public override ScriptLanguage Language => ScriptLanguage.Lua;
 
+        // A loaded chunk belongs to the Script that loaded it.
+        /// <inheritdoc />
+        public override bool SharesCompiledScripts => false;
+
         /// <inheritdoc />
         public override ScriptSession CreateSession()
         {
@@ -57,6 +61,56 @@ namespace Chow.Benchmarks.Engines
             {
                 var function = _script.Globals.Get(name);
                 return x => (long)_script.Call(function, DynValue.NewNumber(x)).Number;
+            }
+
+            public override Func<long[], long> BindListFunction(string name)
+            {
+                var function = _script.Globals.Get(name);
+
+                return numbers =>
+                {
+                    var table = new Table(_script);
+
+                    // By index and not with Append, which looks for the end of the table each time.
+                    for (var i = 0; i < numbers.Length; i++)
+                    {
+                        table.Set(i + 1, DynValue.NewNumber(numbers[i]));
+                    }
+
+                    return (long)_script.Call(function, DynValue.NewTable(table)).Number;
+                };
+            }
+
+            public override Action<long, long[]> BindListSource(string name)
+            {
+                var function = _script.Globals.Get(name);
+
+                return (start, numbers) =>
+                {
+                    var table = _script.Call(function, DynValue.NewNumber(start)).Table;
+
+                    for (var i = 0; i < numbers.Length; i++)
+                    {
+                        numbers[i] = (long)table.Get(i + 1).Number;
+                    }
+                };
+            }
+
+            public override Func<long[], long> BindRecordFunction(string name, string[] fields)
+            {
+                var function = _script.Globals.Get(name);
+
+                return numbers =>
+                {
+                    var table = new Table(_script);
+
+                    for (var i = 0; i < fields.Length; i++)
+                    {
+                        table.Set(fields[i], DynValue.NewNumber(numbers[i]));
+                    }
+
+                    return (long)_script.Call(function, DynValue.NewTable(table)).Number;
+                };
             }
         }
     }

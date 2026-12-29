@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using Chow.Benchmarks.Workloads;
 using IronPython.Hosting;
+using IronPython.Runtime;
 using Microsoft.Scripting;
 using Microsoft.Scripting.Hosting;
 
@@ -23,6 +24,9 @@ namespace Chow.Benchmarks.Engines
 
         /// <inheritdoc />
         public override ScriptLanguage Language => ScriptLanguage.Python;
+
+        /// <inheritdoc />
+        public override bool SharesCompiledScripts => true;
 
         /// <inheritdoc />
         public override ScriptSession CreateSession()
@@ -72,6 +76,55 @@ namespace Chow.Benchmarks.Engines
             {
                 var function = _scope.GetVariable<Func<int, object>>(name);
                 return x => ToLong(function(checked((int)x)));
+            }
+
+            public override Func<long[], long> BindListFunction(string name)
+            {
+                var function = _scope.GetVariable<Func<PythonList, object>>(name);
+
+                return numbers =>
+                {
+                    var list = new PythonList();
+
+                    foreach (var number in numbers)
+                    {
+                        list.append(checked((int)number));
+                    }
+
+                    return ToLong(function(list));
+                };
+            }
+
+            public override Action<long, long[]> BindListSource(string name)
+            {
+                var function = _scope.GetVariable<Func<int, object>>(name);
+
+                return (start, numbers) =>
+                {
+                    var list = (PythonList)function(checked((int)start));
+
+                    for (var i = 0; i < numbers.Length; i++)
+                    {
+                        numbers[i] = ToLong(list[i]);
+                    }
+                };
+            }
+
+            public override Func<long[], long> BindRecordFunction(string name, string[] fields)
+            {
+                var function = _scope.GetVariable<Func<PythonDictionary, object>>(name);
+
+                return numbers =>
+                {
+                    var record = new PythonDictionary();
+
+                    for (var i = 0; i < fields.Length; i++)
+                    {
+                        record[fields[i]] = checked((int)numbers[i]);
+                    }
+
+                    return ToLong(function(record));
+                };
             }
 
             // A Python int arrives as an Int32 while it fits, and as a BigInteger beyond that.

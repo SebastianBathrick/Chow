@@ -16,6 +16,12 @@ namespace Chow.Benchmarks.Engines
         public abstract ScriptLanguage Language { get; }
 
         /// <summary>
+        /// Whether what one session's <see cref="ScriptSession.Compile"/> returned can be executed in
+        /// another session, so that a host with many sessions compiles a script once.
+        /// </summary>
+        public abstract bool SharesCompiledScripts { get; }
+
+        /// <summary>
         /// Makes fresh globals: the smallest unit the library offers for running a script apart from
         /// others (a Chow scope, an IronPython scope, a MoonSharp script, a Jint engine).
         /// </summary>
@@ -47,5 +53,29 @@ namespace Chow.Benchmarks.Engines
         /// Looks up a script function of one argument once, and returns a delegate that calls it.
         /// </summary>
         public abstract Func<long, long> BindFunction(string name);
+
+        // The three below hand over the list or dictionary type the library's own scripts create, and
+        // fill it from the host's numbers on every call. A library that can also show a script the
+        // host's own collection doesn't use that here: it isn't the same type, and a script that
+        // changes it changes the host's data.
+
+        /// <summary>
+        /// Looks up a script function of one list once, and returns a delegate that builds a new list
+        /// from the numbers it is given and passes that.
+        /// </summary>
+        public abstract Func<long[], long> BindListFunction(string name);
+
+        /// <summary>
+        /// Looks up a script function of one number that returns a list once, and returns a delegate
+        /// that calls it and reads as many of the list's numbers as the array it is given holds.
+        /// </summary>
+        public abstract Action<long, long[]> BindListSource(string name);
+
+        /// <summary>
+        /// Looks up a script function of one record once, and returns a delegate that builds a new
+        /// record, with <paramref name="fields"/> as its keys and the numbers it is given as their
+        /// values, and passes that.
+        /// </summary>
+        public abstract Func<long[], long> BindRecordFunction(string name, string[] fields);
     }
 }

@@ -18,10 +18,15 @@ sieve            Execution  Script     0      3245
 method_calls     Execution  Script     0      442500
 float_loop       Execution  Script     0      38956
 collatz          Execution  Script     0      215015
+top_level_loop   Execution  Script     0      423333
+simulation       Execution  CallStep   1      521649
 
 call_host        Interop    HostAdd    0      971253
 call_script      Interop    CallStep   10000  328126
 set_run_get      Interop    SetRunGet  10000  149995000
+list_in          Interop    ListIn     1000   45495000
+list_out         Interop    ListOut    1000   54900000
+dict_in          Interop    DictIn     10000  9944130
 
 startup_tiny     Startup    Startup    0      3
 startup_program  Startup    Startup    0      35

@@ -36,6 +36,28 @@ namespace Chow.Benchmarks.Workloads
         /// </summary>
         SetRunGet,
 
+        /// <summary>
+        /// Run the script once to define <c>total(values)</c>, then <see cref="Workload.Iterations"/>
+        /// times: change one of 100 numbers, build the language's own list from them and pass it to
+        /// the function. The result is the sum of what it returns.
+        /// </summary>
+        ListIn,
+
+        /// <summary>
+        /// Run the script once to define <c>make(start)</c>, then call it with 0, 1, 2 and so on,
+        /// <see cref="Workload.Iterations"/> times, and read the 100 numbers in the list it returns.
+        /// The result is the sum of them all.
+        /// </summary>
+        ListOut,
+
+        /// <summary>
+        /// Run the script once to define <c>score(unit)</c>, then <see cref="Workload.Iterations"/>
+        /// times: change one of five numbers, build the language's own dictionary or object from
+        /// them, with the field names as keys, and pass it to the function. The result is the sum of
+        /// what it returns.
+        /// </summary>
+        DictIn,
+
         /// <summary>Make fresh globals, compile the source, run it, read the global <c>result</c>.</summary>
         Startup,
     }
