@@ -18,9 +18,10 @@
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <PackageIcon>chow-icon.png</PackageIcon>
-        <PackageReleaseNotes>Changes since 0.3.2.
+        <PackageReleaseNotes>Changes since 0.3.0.
 
 These can change what an existing script does:
+- A function that reads one of its own variables before assigning it now raises UnboundLocalError, as in Python. Before, it read the global variable of the same name. Such a script needs a "global" line, or another name. The same goes for a variable of an enclosing function, which raises NameError.
 - A name that starts with two underscores and doesn't end with two is private inside a class, as in Python: __x in class A is stored as _A__x. So obj.__x written outside the class no longer finds it.
 - When a class has a method and a variable of the same name, the later one wins. Before, the variable always did.
 - An __init__ that returns a value raises TypeError, as in Python.
@@ -31,15 +32,22 @@ These can change what an existing script does:
 - The text of a class made inside a function or another class shows its qualified name, such as &lt;class 'outer.&lt;locals&gt;.A'&gt;.
 
 New:
+- Augmented assignment: +=, -=, *=, /=, //=, %=, **=, |=, &amp;= and ^=, on variables, items and attributes. Lists, sets and dicts are changed in place, so other references to them see the change, including ones held from C#.
+- dict() and dict.update() accept an iterable of key and value pairs.
 - A class body runs as code. It can hold any statement (if, for, while, import, +=, a nested class, a docstring), and its names are looked up as Python looks them up.
 - type(x) and x.__class__ for every kind of value, and __name__, __qualname__, __module__ and __doc__ on classes. Assigning __class__ makes an object an instance of another class.
 - class A(): with empty brackets.
 
 Fixed:
+- == and != on class instances, classes, functions and bound methods. They were never equal to anything, not even themselves, so "x in list" and list.remove didn't find them either.
+- == and != on ranges: two ranges that give the same values are equal.
+- A bracket that is never closed is reported on its own line, not the last line of the script, and the error names the bracket.
+- A missing colon is reported as "expected ':'", not "expected 'SymbolColon'". Closing brackets that match nothing are worded as in Python too.
 - Calling a class that has no __init__ with arguments says "A() takes no arguments", as Python does.
 - A class variable that reads a variable its function hasn't assigned yet raises Python's NameError.
 - An invalid global or nonlocal declaration is reported as Python reports it: the same one when a script has several, on the same line and with the same words.
-- A set literal that holds the text of a class's name, of a name imported with from, or of a private name (such as '_A__x') is ordered as Python orders it.</PackageReleaseNotes>
+- A set literal that holds the text of a class's name, of a name imported with from, or of a private name (such as '_A__x') is ordered as Python orders it.
+- Assigning an attribute of a built-in type, as in int.x = 1, raises TypeError with Python's words (cannot set 'x' attribute of immutable type 'int'), also through ChowObject.SetAttribute. Before, it raised AttributeError.</PackageReleaseNotes>
     </PropertyGroup>
 
     <!-- A Release build is what gets published. Without this the assembly records the full path
