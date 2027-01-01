@@ -10,10 +10,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>abs()</c>.</summary>
     sealed class BuiltInAbs : SourceBuiltInFunction
     {
-        const string Name = "abs";
+        const string BuiltInName = "abs";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.OneArgument);
+            new BuiltInSignature(BuiltInName, BuiltInArity.OneArgument);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

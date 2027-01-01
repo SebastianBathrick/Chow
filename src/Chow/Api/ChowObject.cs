@@ -43,7 +43,7 @@ namespace Chow
         public bool IsString => SourceValue.IsString;
 
         /// <inheritdoc/>
-        public bool IsClass => SourceValue.IsClass;
+        public bool IsClass => SourceValue.IsClass && SourceValue.ToObject() is SourceClass;
 
         /// <inheritdoc/>
         public bool IsClassInstance => SourceValue.IsClassInstance;

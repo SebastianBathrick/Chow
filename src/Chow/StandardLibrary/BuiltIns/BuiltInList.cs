@@ -5,10 +5,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>list()</c>.</summary>
     sealed class BuiltInList : SourceBuiltInType
     {
-        const string Name = "list";
+        const string BuiltInName = "list";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 0, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

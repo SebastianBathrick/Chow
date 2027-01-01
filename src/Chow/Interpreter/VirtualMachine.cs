@@ -87,6 +87,13 @@ namespace Chow.Interpreter
                 return;
             }
 
+            // Neither does a built-in type. A user-defined class goes on to a Processor below.
+            if (func.DataType == DataType.Class && func.ToObject() is SourceBuiltInType builtInType)
+            {
+                returnVal = builtInType.Call(args);
+                return;
+            }
+
             // So is a host delegate that ChowObject's conversion operators wrapped.
             if (func.ToObject() is Func<SourceValue[], SourceValue> hostDelegate)
             {

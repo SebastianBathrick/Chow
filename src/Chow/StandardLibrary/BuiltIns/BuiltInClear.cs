@@ -7,9 +7,9 @@ namespace Chow.StandardLibrary.BuiltIns
     /// </summary>
     sealed class BuiltInClear : SourceBuiltInConsoleFunction
     {
-        const string Name = "clear";
+        const string BuiltInName = "clear";
 
-        public BuiltInClear() : base(new BuiltInSignature(Name, BuiltInArity.NoArguments))
+        public BuiltInClear() : base(new BuiltInSignature(BuiltInName, BuiltInArity.NoArguments))
         {
         }
 

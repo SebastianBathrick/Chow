@@ -66,7 +66,6 @@ namespace Chow.Code
                 DataType.FrozenSet, "frozenset"
             },
             {
-                // A built-in type names itself "type"; see GetTypeName(SourceValue).
                 DataType.BuiltIn, "builtin_function_or_method"
             },
             {

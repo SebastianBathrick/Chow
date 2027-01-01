@@ -7,10 +7,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>range()</c>.</summary>
     sealed class BuiltInRange : SourceBuiltInType
     {
-        const string Name = "range";
+        const string BuiltInName = "range";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 1, 3);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 1, 3);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

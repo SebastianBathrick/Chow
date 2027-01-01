@@ -5,10 +5,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>float()</c>.</summary>
     sealed class BuiltInFloat : SourceBuiltInType
     {
-        const string Name = "float";
+        const string BuiltInName = "float";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 0, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

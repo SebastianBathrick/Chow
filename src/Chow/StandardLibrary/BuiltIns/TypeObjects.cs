@@ -85,7 +85,7 @@ namespace Chow.StandardLibrary.BuiltIns
                 case DataType.Function:
                     return ((SourceFunction)value.ToObject()).HasReceiver ? Method : Function;
                 case DataType.BuiltIn:
-                    return value.ToObject() is SourceBuiltInType ? Type : BuiltInFunction;
+                    return BuiltInFunction;
                 case DataType.Scope:
                     return ((SourceScope)value.ToObject()).IsModule ? Module : PlainScope;
                 case DataType.DictKeys:
@@ -109,11 +109,8 @@ namespace Chow.StandardLibrary.BuiltIns
         /// </summary>
         public static DataTypeException CreateClassAssignmentError(SourceValue value)
         {
-            var isType = value.DataType == DataType.Class
-                || (value.DataType == DataType.BuiltIn && value.ToObject() is SourceBuiltInType);
-
             return new DataTypeException(
-                isType
+                value.DataType == DataType.Class
                     ? ClassAssignmentUnsupportedError
                     : string.Format(ClassAssignmentTypeErrorFormat, DataTypeNames.GetTypeName(value)));
         }

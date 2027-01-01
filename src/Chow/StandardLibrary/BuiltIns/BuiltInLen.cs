@@ -7,10 +7,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>len()</c>.</summary>
     sealed class BuiltInLen : SourceBuiltInFunction
     {
-        const string Name = "len";
+        const string BuiltInName = "len";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.OneArgument);
+            new BuiltInSignature(BuiltInName, BuiltInArity.OneArgument);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

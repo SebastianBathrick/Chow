@@ -5,9 +5,9 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>input()</c>, read from the run's <see cref="ChowConsole"/>.</summary>
     sealed class BuiltInInput : SourceBuiltInConsoleFunction
     {
-        const string Name = "input";
+        const string BuiltInName = "input";
 
-        public BuiltInInput() : base(new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1))
+        public BuiltInInput() : base(new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 0, 1))
         {
         }
 

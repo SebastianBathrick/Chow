@@ -116,12 +116,13 @@ namespace Chow.SourceData
                 return false;
             }
 
-            if (value.DataType != DataType.Class)
+            // A built-in type is a type too, and can't take the place of a user-defined class.
+            if (value.DataType != DataType.Class || !(value.ToObject() is SourceClass newClass))
             {
                 throw TypeObjects.CreateClassAssignmentError(value);
             }
 
-            Class = (SourceClass)value.ToObject();
+            Class = newClass;
             return true;
         }
 

@@ -11,15 +11,12 @@ namespace Chow.SourceData
     /// share a single attribute table, as they do in Python: a method is just a class attribute that
     /// happens to hold a <see cref="SourceFunction"/>.
     /// </summary>
-    sealed class SourceClass : SourceObject
+    sealed class SourceClass : SourceType
     {
         const string RepresentationFormat = "<class '{0}'>";
         const string QualifiedNameTypeErrorFormat = "type __qualname__ must be a str, not {0}";
         const string NameAssignmentTypeErrorFormat = "can only assign string to {0}.{1}, not '{2}'";
         const string NameWithNullError = "type name must not contain null characters";
-
-        // The shortest of __name__, __qualname__ and __class__, which every class answers itself.
-        const int ShortestTypeAttributeLength = 8;
 
         // Attribute errors raised from the object itself have no instruction pointer to draw a line
         // number from; the Processor pre-checks with TryGetAttribute so its errors keep theirs.
@@ -28,9 +25,7 @@ namespace Chow.SourceData
         /// <summary>The method name the VM calls when constructing an instance.</summary>
         public const string InitializerName = "__init__";
 
-        readonly Dictionary<string, SourceValue> _attributes;
-
-        public override DataType Type => DataType.Class;
+        string _name;
 
         /// <summary>
         /// (CPython: <c>__name__</c>) The class name as written in source, until a script assigns
@@ -38,7 +33,7 @@ namespace Chow.SourceData
         /// attribute reads <c>'Counter' object has no attribute 'x'</c>; anywhere else a class's
         /// type is <c>type</c>.
         /// </summary>
-        public string Name { get; private set; }
+        public override string Name => _name;
 
         /// <summary>
         /// (CPython: <c>__qualname__</c>) The path to the class from the top of its module, such as
@@ -52,10 +47,10 @@ namespace Chow.SourceData
         }
 
         SourceClass(string name, string qualifiedName, Dictionary<string, SourceValue> attributes)
+            : base(attributes)
         {
-            Name = name;
+            _name = name;
             QualifiedName = qualifiedName;
-            _attributes = attributes;
         }
 
         /// <summary>
@@ -114,33 +109,15 @@ namespace Chow.SourceData
         }
 
         /// <summary>
-        /// Looks up an attribute of the class itself, as <c>Point.x</c> does: its name, qualified
-        /// name or type, or else a method or class variable. Returns <see langword="false"/> when
-        /// the name is not defined, letting the caller raise the error with a source line number
-        /// attached.
-        /// </summary>
-        public bool TryGetAttribute(string name, out SourceValue value)
-        {
-            // (CPython: type_getattro) What every class has comes first, so a class variable of the
-            // same name doesn't hide it.
-            if (name.Length >= ShortestTypeAttributeLength && name[0] == '_' && TryGetTypeAttribute(name, out value))
-            {
-                return true;
-            }
-
-            return _attributes.TryGetValue(name, out value);
-        }
-
-        /// <summary>
         /// Looks up a method or class variable and nothing else, which is what an instance finds
         /// through its class. An instance has no <c>__name__</c>.
         /// </summary>
         public bool TryGetOwnAttribute(string name, out SourceValue value)
         {
-            return _attributes.TryGetValue(name, out value);
+            return Attributes.TryGetValue(name, out value);
         }
 
-        bool TryGetTypeAttribute(string name, out SourceValue value)
+        protected override bool TryGetTypeAttribute(string name, out SourceValue value)
         {
             switch (name)
             {
@@ -172,7 +149,7 @@ namespace Chow.SourceData
                         throw new ValueException(NameWithNullError);
                     }
 
-                    Name = value.ToString();
+                    _name = value.ToString();
                     return true;
                 case SourceObjectConsts.QualifiedNameAttribute:
                     ThrowIfNotText(name, ref value);
@@ -200,7 +177,7 @@ namespace Chow.SourceData
         /// </summary>
         public bool TryGetInitializer(out SourceValue initializer)
         {
-            return _attributes.TryGetValue(InitializerName, out initializer);
+            return Attributes.TryGetValue(InitializerName, out initializer);
         }
 
         public override SourceValue GetAttribute(SourceValue name)
@@ -223,10 +200,10 @@ namespace Chow.SourceData
                 return;
             }
 
-            _attributes[attrName] = value;
+            Attributes[attrName] = value;
         }
 
-        public override List<string> Directory => new List<string>(_attributes.Keys);
+        public override List<string> Directory => new List<string>(Attributes.Keys);
 
         public override string ToRepresentation()
         {

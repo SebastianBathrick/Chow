@@ -5,10 +5,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>set()</c>.</summary>
     sealed class BuiltInSet : SourceBuiltInType
     {
-        const string Name = "set";
+        const string BuiltInName = "set";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 0, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

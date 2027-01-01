@@ -8,13 +8,13 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>round()</c>.</summary>
     sealed class BuiltInRound : SourceBuiltInFunction
     {
-        const string Name = "round";
+        const string BuiltInName = "round";
         const string MissingNumberError = "round() missing required argument 'number' (pos 1)";
         const string DigitsTypeErrorFormat = "'{0}' object cannot be interpreted as an integer";
         const string NoRoundMethodErrorFormat = "type {0} doesn't define __round__ method";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Takes, 0, 2);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Takes, 0, 2);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

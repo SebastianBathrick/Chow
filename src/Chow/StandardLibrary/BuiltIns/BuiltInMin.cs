@@ -3,9 +3,9 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>min()</c>.</summary>
     sealed class BuiltInMin : BuiltInMinMax
     {
-        const string Name = "min";
+        const string BuiltInName = "min";
 
-        public BuiltInMin() : base(Name, findLess: true)
+        public BuiltInMin() : base(BuiltInName, findLess: true)
         {
         }
     }

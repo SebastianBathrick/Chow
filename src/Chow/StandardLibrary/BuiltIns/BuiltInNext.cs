@@ -7,10 +7,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>next()</c>.</summary>
     sealed class BuiltInNext : SourceBuiltInFunction
     {
-        const string Name = "next";
+        const string BuiltInName = "next";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 1, 2);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 1, 2);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

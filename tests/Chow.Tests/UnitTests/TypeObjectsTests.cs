@@ -75,6 +75,49 @@ public class TypeObjectsTests
         });
     }
 
+    // A user-defined class, a built-in type with a name and one without are all types, and nothing
+    // else is: the tag alone tells a type from any other value.
+    [TestCase("None")]
+    [TestCase("1")]
+    [TestCase("'a'")]
+    [TestCase("[1]")]
+    [TestCase("d.keys()")]
+    [TestCase("f")]
+    [TestCase("A().m")]
+    [TestCase("len")]
+    [TestCase("[].append")]
+    [TestCase("A")]
+    [TestCase("A()")]
+    [TestCase("int")]
+    [TestCase("type")]
+    [TestCase("type(None)")]
+    [TestCase("iter([1])")]
+    public void Of_AnyValue_IsATypeTaggedClass(string expression)
+    {
+        var type = TypeObjects.Of(Evaluate(expression));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(type.DataType, Is.EqualTo(DataType.Class));
+            Assert.That(type.ToObject(), Is.InstanceOf<SourceType>());
+            Assert.That(TypeObjects.Of(type).ToObject(), Is.SameAs(TypeObjects.Type.ToObject()));
+        });
+    }
+
+    [TestCase("None")]
+    [TestCase("1")]
+    [TestCase("[1]")]
+    [TestCase("f")]
+    [TestCase("A().m")]
+    [TestCase("len")]
+    [TestCase("[].append")]
+    [TestCase("A()")]
+    [TestCase("iter([1])")]
+    public void Evaluate_ValueThatIsNotAType_IsNotTaggedClass(string expression)
+    {
+        Assert.That(Evaluate(expression).DataType, Is.Not.EqualTo(DataType.Class));
+    }
+
     // Python has no such values. Chow names a host's value object and a scope that isn't a module scope.
     [Test]
     public void Of_HostValues_AreObjectAndScope()
@@ -178,6 +221,6 @@ public class TypeObjectsTests
 
     static string NameOf(SourceValue type)
     {
-        return type.ToObject() is SourceClass sourceClass ? sourceClass.Name : ((SourceBuiltIn)type.ToObject()).Signature.Name;
+        return ((SourceType)type.ToObject()).Name;
     }
 }

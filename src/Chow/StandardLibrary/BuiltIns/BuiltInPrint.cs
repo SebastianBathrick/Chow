@@ -7,12 +7,12 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>print()</c>, written to the run's <see cref="ChowConsole"/>.</summary>
     sealed class BuiltInPrint : SourceBuiltInConsoleFunction
     {
-        const string Name = "print";
+        const string BuiltInName = "print";
         const char Separator = ' ';
         const string SeparatorText = " ";
         const string LineEnd = "\n";
 
-        public BuiltInPrint() : base(new BuiltInSignature(Name, BuiltInArity.Any))
+        public BuiltInPrint() : base(new BuiltInSignature(BuiltInName, BuiltInArity.Any))
         {
         }
 

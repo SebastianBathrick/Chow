@@ -18,6 +18,12 @@ public class SourceBuiltInTests
         "min", "max", "range", "iter", "next", "reversed", "set", "frozenset", "type"
     ];
 
+    // The built-ins Python 3.11.0 calls a type: type(x) is type. The rest are functions.
+    static readonly string[] BuiltInTypeNames =
+    [
+        "float", "str", "int", "bool", "list", "dict", "range", "reversed", "set", "frozenset", "type"
+    ];
+
     static readonly string[] ReceiverTypeNames = ["list", "dict", "dict_keys", "set", "frozenset"];
 
     #region Functions and types
@@ -25,22 +31,28 @@ public class SourceBuiltInTests
     [Test]
     public void All_Names_AreEveryBuiltInOnce()
     {
-        var names = BuiltInFunctions.All.Select(builtIn => builtIn.Signature.Name);
+        var names = BuiltInFunctions.All.Select(BuiltInFunctions.NameOf);
 
         Assert.That(names, Is.EqualTo(BuiltInNames));
     }
 
+    // A built-in type is tagged as a user-defined class is, and a built-in function as a method of
+    // a built-in type is.
     [Test]
-    public void All_EveryBuiltIn_IsATruthyBuiltInValue()
+    public void All_EveryBuiltIn_IsATruthyFunctionOrType()
     {
         Assert.Multiple(() =>
         {
             foreach (var builtIn in BuiltInFunctions.All)
             {
+                var name = BuiltInFunctions.NameOf(builtIn);
+                var isType = BuiltInTypeNames.Contains(name);
                 var value = new SourceValue(builtIn);
 
-                Assert.That(value.DataType, Is.EqualTo(DataType.BuiltIn), builtIn.Signature.Name);
-                Assert.That(value.ToBool(), Is.True, builtIn.Signature.Name);
+                Assert.That(value.DataType, Is.EqualTo(isType ? DataType.Class : DataType.BuiltIn), name);
+                Assert.That(builtIn is SourceType, Is.EqualTo(isType), name);
+                Assert.That(builtIn is SourceBuiltIn, Is.EqualTo(!isType), name);
+                Assert.That(value.ToBool(), Is.True, name);
             }
         });
     }
@@ -52,7 +64,7 @@ public class SourceBuiltInTests
         {
             foreach (var builtIn in BuiltInFunctions.All)
             {
-                var name = builtIn.Signature.Name;
+                var name = BuiltInFunctions.NameOf(builtIn);
 
                 Assert.That(BuiltInFunctions.TryGetValue(name, out var value), Is.True, name);
                 Assert.That(value.ToObject(), Is.SameAs(builtIn), name);
@@ -68,7 +80,7 @@ public class SourceBuiltInTests
         {
             foreach (var builtIn in BuiltInFunctions.All)
             {
-                var name = builtIn.Signature.Name;
+                var name = BuiltInFunctions.NameOf(builtIn);
 
                 Assert.That(BuiltInFunctions.TryGetIndex(name, out var index), Is.True, name);
                 Assert.That(BuiltInFunctions.GetName(index), Is.EqualTo(name));
@@ -94,10 +106,11 @@ public class SourceBuiltInTests
         {
             foreach (var builtIn in BuiltInFunctions.All)
             {
-                var name = builtIn.Signature.Name;
+                var name = BuiltInFunctions.NameOf(builtIn);
+                var signature = SignatureOf(builtIn);
 
-                Assert.That(builtIn.Signature.UsesConsole, Is.EqualTo(builtIn is SourceBuiltInConsoleFunction), name);
-                Assert.That(builtIn.Signature.UsesConsole, Is.EqualTo(name is "print" or "input" or "clear"), name);
+                Assert.That(signature.UsesConsole, Is.EqualTo(builtIn is SourceBuiltInConsoleFunction), name);
+                Assert.That(signature.UsesConsole, Is.EqualTo(name is "print" or "input" or "clear"), name);
             }
         });
     }
@@ -482,13 +495,40 @@ public class SourceBuiltInTests
         });
     }
 
+    // A method of a built-in type is a function to Python, whatever its object is: never a type.
+    [Test]
+    public void TryGetMethod_AnyMethod_IsTaggedAsABuiltInFunction()
+    {
+        Assert.Multiple(() =>
+        {
+            foreach (var typeName in ReceiverTypeNames)
+            {
+                var receiver = CreateReceiver(typeName);
+
+                foreach (var name in receiver.Directory)
+                {
+                    Assert.That(
+                        new SourceValue(GetMethod(receiver, name)).DataType,
+                        Is.EqualTo(DataType.BuiltIn),
+                        $"{typeName}.{name}");
+                }
+            }
+        });
+    }
+
     #endregion
 
     #region Helpers
 
-    static SourceBuiltIn GetBuiltIn(string name)
+    static SourceObject GetBuiltIn(string name)
     {
-        return BuiltInFunctions.All.Single(builtIn => builtIn.Signature.Name == name);
+        return BuiltInFunctions.All.Single(builtIn => BuiltInFunctions.NameOf(builtIn) == name);
+    }
+
+    // A function and a type each have a signature, and share no base class that declares one.
+    static BuiltInSignature SignatureOf(SourceObject builtIn)
+    {
+        return builtIn is SourceBuiltInType type ? type.Signature : ((SourceBuiltIn)builtIn).Signature;
     }
 
     static SourceBuiltIn GetMethod(SourceObject receiver, string name)
@@ -541,7 +581,7 @@ public class SourceBuiltInTests
         return values;
     }
 
-    static void AssertArityError(SourceBuiltIn builtIn, int argumentCount, string expected)
+    static void AssertArityError(SourceObject builtIn, int argumentCount, string expected)
     {
         var exception = Assert.Throws<DataTypeException>(() => builtIn.Call(Integers(argumentCount)));
 

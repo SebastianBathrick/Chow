@@ -3,8 +3,9 @@ using System;
 namespace Chow.SourceData
 {
     /// <summary>
-    /// Base of the callables Chow itself provides: built-in functions, built-in types, and the
-    /// methods of built-in types.
+    /// Base of the built-in functions and of the methods of built-in types. (Python:
+    /// <c>builtin_function_or_method</c>) A built-in type is a <see cref="SourceBuiltInType"/>,
+    /// which is called the same way.
     /// </summary>
     /// <remarks>
     /// The VM calls a built-in directly, without the bracket it puts around a host delegate
@@ -35,6 +36,15 @@ namespace Chow.SourceData
 
         public sealed override SourceValue Call(SourceValue arg1, SourceValue arg2, params SourceValue[] args)
         {
+            return Call(JoinArguments(arg1, arg2, args));
+        }
+
+        /// <summary>
+        /// The arguments of a call written with its first two apart from the rest, as one array.
+        /// A null <paramref name="args"/> is no further arguments.
+        /// </summary>
+        public static SourceValue[] JoinArguments(SourceValue arg1, SourceValue arg2, SourceValue[] args)
+        {
             var extraCount = args?.Length ?? 0;
             var allArgs = new SourceValue[extraCount + 2];
             allArgs[0] = arg1;
@@ -45,7 +55,7 @@ namespace Chow.SourceData
                 allArgs[i + 2] = args[i];
             }
 
-            return Call(allArgs);
+            return allArgs;
         }
 
         /// <summary>

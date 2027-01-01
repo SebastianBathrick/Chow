@@ -5,10 +5,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>bool()</c>.</summary>
     sealed class BuiltInBool : SourceBuiltInType
     {
-        const string Name = "bool";
+        const string BuiltInName = "bool";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 0, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

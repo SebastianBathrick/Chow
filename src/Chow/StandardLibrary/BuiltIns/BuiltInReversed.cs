@@ -5,10 +5,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>reversed()</c>.</summary>
     sealed class BuiltInReversed : SourceBuiltInType
     {
-        const string Name = "reversed";
+        const string BuiltInName = "reversed";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 1, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 1, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

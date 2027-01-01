@@ -9,9 +9,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// </summary>
     static class BuiltInFunctions
     {
-        // One instance of each built-in. Every scope and every thread shares these instances, so a
-        // built-in holds no state of its own.
-        static readonly SourceBuiltIn[] BuiltIns =
+        // One instance of each built-in: a function (a SourceBuiltInFunction) or a type (a
+        // SourceBuiltInType). Every scope and every thread shares these instances, so a built-in
+        // holds no state of its own.
+        static readonly SourceObject[] BuiltIns =
         {
             new BuiltInPrint(),
             new BuiltInInput(),
@@ -44,7 +45,7 @@ namespace Chow.StandardLibrary.BuiltIns
         static readonly Dictionary<string, int> Indexes = CreateIndexes();
 
         /// <summary>Every built-in, once each.</summary>
-        public static IReadOnlyList<SourceBuiltIn> All => BuiltIns;
+        public static IReadOnlyList<SourceObject> All => BuiltIns;
 
         /// <summary>Looks up the built-in called <paramref name="name"/>.</summary>
         /// <returns>False if there is no built-in of that name.</returns>
@@ -76,6 +77,12 @@ namespace Chow.StandardLibrary.BuiltIns
             return Names[index];
         }
 
+        /// <summary>The name a program reads <paramref name="builtIn"/> by.</summary>
+        public static string NameOf(SourceObject builtIn)
+        {
+            return builtIn is SourceType type ? type.Name : ((SourceBuiltIn)builtIn).Signature.Name;
+        }
+
         /// <summary>The built-in at <paramref name="index"/>, as a value.</summary>
         public static ref readonly SourceValue GetValue(int index)
         {
@@ -88,7 +95,7 @@ namespace Chow.StandardLibrary.BuiltIns
 
             for (var i = 0; i < names.Length; i++)
             {
-                names[i] = BuiltIns[i].Signature.Name;
+                names[i] = NameOf(BuiltIns[i]);
             }
 
             return names;
@@ -112,7 +119,7 @@ namespace Chow.StandardLibrary.BuiltIns
 
             for (var i = 0; i < BuiltIns.Length; i++)
             {
-                indexes.Add(BuiltIns[i].Signature.Name, i);
+                indexes.Add(Names[i], i);
             }
 
             return indexes;

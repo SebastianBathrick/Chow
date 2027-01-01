@@ -5,10 +5,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>str()</c>, without the encoding and errors arguments.</summary>
     sealed class BuiltInStr : SourceBuiltInType
     {
-        const string Name = "str";
+        const string BuiltInName = "str";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Takes, 0, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Takes, 0, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

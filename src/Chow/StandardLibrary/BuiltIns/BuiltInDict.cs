@@ -7,10 +7,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>dict()</c>: a new dict, empty or filled from a dict or from pairs.</summary>
     sealed class BuiltInDict : SourceBuiltInType
     {
-        const string Name = "dict";
+        const string BuiltInName = "dict";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Expected, 0, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Expected, 0, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

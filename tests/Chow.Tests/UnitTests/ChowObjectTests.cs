@@ -979,6 +979,19 @@ public class ChowObjectTests
         Assert.Throws<AttributeException>(() => list.SetAttribute("total", 1L));
     }
 
+    // Each message is what Python 3.11.0 gives for setattr(<type>, 'total', 1).
+    [TestCase("int", "TypeError: cannot set 'total' attribute of immutable type 'int'")]
+    [TestCase("list", "TypeError: cannot set 'total' attribute of immutable type 'list'")]
+    [TestCase("type(None)", "TypeError: cannot set 'total' attribute of immutable type 'NoneType'")]
+    public void SetAttribute_BuiltInType_ThrowsTypeErrorWithPythonMessage(string expression, string expected)
+    {
+        var builtInType = ChowEngine.Run(expression);
+
+        var exception = Assert.Throws<DataTypeException>(() => builtInType.SetAttribute("total", 1L));
+
+        Assert.That(exception!.Message, Is.EqualTo(expected));
+    }
+
     // Types with no attribute protocol used to let the SourceObject base's NotSupportedException
     // escape through the public API.
     [Test]
@@ -1051,6 +1064,25 @@ public class ChowObjectTests
         yield return "text";
         yield return 1L;
         yield return ChowObject.None;
+    }
+
+    // A built-in type is a type to Python. IsClass means a class that a class statement made.
+    [TestCase("int")]
+    [TestCase("list")]
+    [TestCase("type")]
+    [TestCase("type(None)")]
+    [TestCase("len")]
+    [TestCase("[].append")]
+    public void IsClass_BuiltInTypeFunctionOrMethod_ReturnsFalse(string expression)
+    {
+        var builtIn = ChowEngine.Run(expression);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(builtIn.IsClass, Is.False);
+            Assert.That(builtIn.IsClassInstance, Is.False);
+            Assert.That(builtIn.ClassName, Is.Null);
+        });
     }
 
     [Test]

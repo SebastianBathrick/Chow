@@ -371,6 +371,15 @@ namespace Chow.SourceData
             return (ISourceObject)_obj;
         }
 
+        // The object slot as it is, with no cast and none of the boxing ToObject() does. Null for
+        // a value that holds no object. Small enough to be inlined wherever it is called, which
+        // ToObject() isn't: a call that stays a call takes the value's address and keeps the
+        // caller's local out of the registers.
+        internal object ToObjectReference()
+        {
+            return _obj;
+        }
+
         public override string ToString()
         {
             switch (DataType)

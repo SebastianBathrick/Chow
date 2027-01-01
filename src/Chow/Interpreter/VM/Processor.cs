@@ -15,7 +15,6 @@ namespace Chow.Interpreter.VM
 
         const string NoInitializerArityErrorFormat = "{0}() takes no arguments";
         const string InitializerReturnErrorFormat = "__init__() should return None, not '{0}'";
-        const string ImmutableTypeErrorFormat = "cannot set '{0}' attribute of immutable type '{1}'";
 
         readonly CallStack _callStack;
         readonly ValueStack _valStack;
@@ -629,8 +628,9 @@ namespace Chow.Interpreter.VM
             var value = _valStack.Pop();
             var target = _valStack.Pop();
 
-            // Classes, their instances and modules are the only types with a writable attribute table;
-            // everything else rejects assignment, as it does in Python.
+            // User-defined classes, their instances and modules are the only types with a writable
+            // attribute table; everything else rejects assignment, as it does in Python. A built-in
+            // type rejects it itself.
             switch (target.DataType)
             {
                 case DataType.Instance:
@@ -649,13 +649,6 @@ namespace Chow.Interpreter.VM
         [MethodImpl(MethodImplOptions.NoInlining)]
         RuntimeException CreateAttributeAssignmentError(SourceValue target, string attrName, SourceValue value)
         {
-            // (CPython: type_setattro) A built-in type can't be changed.
-            if (target.DataType == DataType.BuiltIn && target.ToObject() is SourceBuiltInType builtInType)
-            {
-                return new DataTypeException(
-                    string.Format(ImmutableTypeErrorFormat, attrName, builtInType.Signature.Name));
-            }
-
             // Only an instance of a class that a script made can be given another class.
             if (attrName == TypeObjects.ClassAttribute)
             {
@@ -669,20 +662,12 @@ namespace Chow.Interpreter.VM
         }
 
         // (CPython: object.__class__) Every value has a __class__, whatever other attributes its type
-        // has. For a type with none of its own this is the only attribute there is. A built-in type
-        // also has a name. Kept out of ExecutePushAttribute for the reason given above.
+        // has. For a type with none of its own this is the only attribute there is: a built-in
+        // function or method has none yet. Kept out of ExecutePushAttribute for the reason given
+        // above.
         [MethodImpl(MethodImplOptions.NoInlining)]
         void PushOtherAttribute(SourceValue target, string attrName)
         {
-            // A built-in function or method has no attributes of its own yet.
-            if (target.DataType == DataType.BuiltIn
-                && target.ToObject() is SourceBuiltInType builtInType
-                && builtInType.TryGetAttribute(attrName, out var attrValue))
-            {
-                _valStack.Push(attrValue);
-                return;
-            }
-
             if (attrName != TypeObjects.ClassAttribute)
             {
                 throw new AttributeException(
@@ -692,6 +677,17 @@ namespace Chow.Interpreter.VM
             }
 
             _valStack.Push(TypeObjects.Of(target));
+        }
+
+        // The error names a user-defined class and calls a built-in type 'type'. CPython names
+        // both, as in "type object 'int' has no attribute 'x'".
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        AttributeException CreateTypeAttributeError(SourceType type, string attrName)
+        {
+            return new AttributeException(
+                type is SourceClass ? type.Name : type.TypeName,
+                attrName,
+                _callStack.CurrentLineNum);
         }
 
         void ExecutePushAttribute(int operand)
@@ -720,14 +716,12 @@ namespace Chow.Interpreter.VM
                 }
                 case DataType.Class:
                 {
-                    var sourceClass = (SourceClass)target.ToISourceObject();
+                    // A user-defined class or a built-in type.
+                    var type = (SourceType)target.ToObjectReference();
 
-                    if (!sourceClass.TryGetAttribute(attrName, out var attrValue))
+                    if (!type.TryGetAttribute(attrName, out var attrValue))
                     {
-                        throw new AttributeException(
-                            sourceClass.Name,
-                            attrName,
-                            _callStack.CurrentLineNum);
+                        throw CreateTypeAttributeError(type, attrName);
                     }
 
                     _valStack.Push(attrValue);
@@ -954,12 +948,15 @@ namespace Chow.Interpreter.VM
                 return StayAtInstruction;
             }
 
-            // A built-in function, type or method. It runs no Chow code, so it needs none of the
+            // A built-in function or method. It runs no Chow code, so it needs none of the
             // bracketing a host delegate gets below. print, input and clear are the exception when
             // the run's console is one the host wrote.
             if (calleeValue.DataType == DataType.BuiltIn)
             {
-                var builtIn = (SourceBuiltIn)calleeValue.ToObject();
+                // Read with ToObjectReference, which is always inlined. ToObject isn't inlined in a
+                // branch the JIT has seen no call take, and then calleeValue is kept on the stack
+                // for every kind of call.
+                var builtIn = (SourceBuiltIn)calleeValue.ToObjectReference();
 
                 // Read once, for the argument count and for which way to call the built-in. Both a
                 // type test and a flag stored on the built-in were measured and cost more: the
@@ -973,10 +970,23 @@ namespace Chow.Interpreter.VM
                 return GoToNextInstruction;
             }
 
-            // Calling a class constructs an instance of it.
+            // (CPython: type_call) Calling a user-defined class constructs an instance of it.
+            // Calling a built-in type runs the type's own code and no Chow code, as a built-in
+            // function does.
             if (calleeValue.DataType == DataType.Class)
             {
-                return ExecuteConstructInstance((SourceClass)calleeValue.ToISourceObject(), args);
+                var type = calleeValue.ToObjectReference();
+
+                if (type is SourceClass sourceClass)
+                {
+                    return ExecuteConstructInstance(sourceClass, args);
+                }
+
+                var builtInType = (SourceBuiltInType)type;
+                builtInType.Signature.ThrowIfArityMismatch(argCount);
+
+                _valStack.Push(builtInType.CallChecked(args));
+                return GoToNextInstruction;
             }
 
             // The host may call back into Chow, which has to keep counting this call stack's frames.
@@ -1231,10 +1241,9 @@ namespace Chow.Interpreter.VM
             var stepsUntilNextMark = 1;
             var stepsSinceMark = 0;
 
-            while (initializer.DataType == DataType.Class)
+            // Only a user-defined class goes round. A built-in type is called further down.
+            while (initializer.DataType == DataType.Class && initializer.ToISourceObject() is SourceClass innerClass)
             {
-                var innerClass = (SourceClass)initializer.ToISourceObject();
-
                 // No code runs between one class and the next, so a chain that comes back to a
                 // class it has passed would go round for ever. (Brent's cycle detection.)
                 if (ReferenceEquals(innerClass, passedClass))
@@ -1286,11 +1295,16 @@ namespace Chow.Interpreter.VM
             return GoToNextInstruction;
         }
 
-        // Calls a value that runs no frame of its own: a built-in or a host function. Anything
-        // else raises the error for a value that can't be called. ExecuteCallFunction does the
-        // same for the calls a script writes, inline.
+        // Calls a value that runs no frame of its own: a built-in function or method, a built-in
+        // type or a host function. Anything else raises the error for a value that can't be
+        // called. ExecuteCallFunction does the same for the calls a script writes, inline.
         SourceValue CallWithoutFrame(SourceValue callee, SourceValue[] args)
         {
+            if (callee.DataType == DataType.Class && callee.ToISourceObject() is SourceBuiltInType builtInType)
+            {
+                return builtInType.Call(args);
+            }
+
             if (callee.DataType == DataType.BuiltIn)
             {
                 var builtIn = (SourceBuiltIn)callee.ToObject();

@@ -9,7 +9,7 @@ namespace Chow.StandardLibrary.BuiltIns
     /// </summary>
     sealed class BuiltInType : SourceBuiltInType
     {
-        const string Name = "type";
+        const string BuiltInName = "type";
         const int NewClassArgumentCount = 3;
 
         // CPython words this one itself, for any count but one and three.
@@ -17,7 +17,7 @@ namespace Chow.StandardLibrary.BuiltIns
         const string NewClassUnsupportedError = "type() with 3 arguments, which makes a class, is not supported";
 
         // Any count gets past the signature, so that the wrong ones are worded as CPython words them.
-        public override BuiltInSignature Signature { get; } = new BuiltInSignature(Name, BuiltInArity.Any);
+        public override BuiltInSignature Signature { get; } = new BuiltInSignature(BuiltInName, BuiltInArity.Any);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {

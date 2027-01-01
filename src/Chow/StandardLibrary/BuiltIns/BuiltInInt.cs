@@ -5,10 +5,10 @@ namespace Chow.StandardLibrary.BuiltIns
     /// <summary>Python's <c>int()</c>, without the base argument.</summary>
     sealed class BuiltInInt : SourceBuiltInType
     {
-        const string Name = "int";
+        const string BuiltInName = "int";
 
         public override BuiltInSignature Signature { get; } =
-            new BuiltInSignature(Name, BuiltInArity.Takes, 0, 1);
+            new BuiltInSignature(BuiltInName, BuiltInArity.Takes, 0, 1);
 
         protected override SourceValue Invoke(SourceValue[] args)
         {
